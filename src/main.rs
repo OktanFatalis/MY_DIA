@@ -1,51 +1,250 @@
-//! MY_DIA: веб-сервер на axum. Статика из static/, API под /api.
-use axum::{extract::State, routing::{get, post}, Json, Router};
-use serde::{Deserialize, Serialize};
-use std::sync::{atomic::{AtomicI64, Ordering}, Arc};
+//! MY_DIA: личная база знаний. Нода на axum: интерфейс из static/, API под /api.
+mod asr;
+mod assist;
+mod attach;
+mod auth;
+mod auto_sync;
+mod backup;
+mod bases;
+mod calendar;
+mod chat;
+mod chats;
+mod config;
+mod context;
+mod crypt;
+mod docs;
+mod embed;
+mod enrich;
+mod files_api;
+mod flac;
+mod gate;
+mod import;
+mod index;
+mod index_api;
+mod llm;
+mod local_models;
+mod models;
+mod pair;
+mod peer;
+mod plugins;
+mod search;
+mod secure;
+mod services;
+mod settings_api;
+mod speech;
+mod stream;
+mod sync;
+mod sync_state;
+mod tls;
+mod tools;
+mod geo;
+mod transcripts;
+mod util;
+mod vault;
+mod voice;
+mod webm;
+
+use axum::{extract::DefaultBodyLimit, middleware, routing::{delete, get, post, put}, Router};
+use std::{net::{IpAddr, SocketAddr}, path::PathBuf, sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
 use tower_http::services::ServeDir;
 
-#[derive(Clone, Serialize, Deserialize)]
-struct Config {
-    port: u16,
-    title: String,
-    step: i64,
+pub struct App {
+    pub data: PathBuf,
+    pub http: reqwest::Client,
+    db: Mutex<rusqlite::Connection>,
+    embed_error: Mutex<Option<String>>,
+    /// Ошибка эмбеддингов сопряжённой ноды.
+    peer_error: Mutex<Option<String>>,
+    pub speech: Mutex<speech::Status>,
+    pub syncing: Mutex<sync_state::Progress>,
+    pub write_lock: tokio::sync::Mutex<()>,
+    pub reindex: tokio::sync::Notify,
+    /// Запросы держат на чтение; запирание данных берёт на запись.
+    pub session: tokio::sync::RwLock<()>,
+    pub sync_lock: tokio::sync::Mutex<()>,
+    pub paused: AtomicBool,
+    pub service_lock: tokio::sync::Mutex<()>,
+    pub enrich: Mutex<enrich::Progress>,
+    pub asr: tokio::sync::Mutex<Option<asr::Daemon>>,
+    pub downloads: local_models::Jobs,
+    /// Отпечаток сертификата сопряжённой ноды: только ему доверяют при синхронизации.
+    pub pin: tls::Pin,
+    /// Вход по паролю закрыт.
+    pub gate: AtomicBool,
+    /// Идущая запись маршрута.
+    pub track: Mutex<geo::Track>,
+    /// Открытый в сеть порт синхронизации.
+    pub share: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    active: Mutex<Instant>,
 }
 
-fn config() -> Config {
-    let s = std::fs::read_to_string("config.toml").unwrap_or_default();
-    toml::from_str(&s).unwrap_or(Config { port: 8090, title: "Моё приложение".into(), step: 1 })
+impl App {
+    pub fn vault(&self) -> PathBuf { self.data.join("vault") }
+    pub fn db(&self) -> MutexGuard<'_, rusqlite::Connection> { self.db.lock().unwrap_or_else(|e| e.into_inner()) }
+    pub fn embed_error(&self) -> Option<String> { self.embed_error.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+    pub fn set_embed_error(&self, e: Option<String>) { *self.embed_error.lock().unwrap_or_else(|e| e.into_inner()) = e; }
+    pub fn peer_error(&self) -> Option<String> { self.peer_error.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+    pub fn set_peer_error(&self, e: Option<String>) { *self.peer_error.lock().unwrap_or_else(|e| e.into_inner()) = e; }
+    pub fn embed_key(&self) -> Option<String> {
+        config::read_json::<config::Secrets>(&self.data.join("secrets.json")).keys.get("embeddings").cloned()
+    }
+    pub fn touch(&self) { *self.active.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); }
+    pub fn idle(&self) -> Duration { self.active.lock().unwrap_or_else(|e| e.into_inner()).elapsed() }
+    /// None, если данные заперты.
+    pub async fn open_session(&self) -> Option<tokio::sync::RwLockReadGuard<'_, ()>> {
+        let guard = self.session.read().await;
+        (!crypt::locked(&self.data) && !gate::closed(self)).then_some(guard)
+    }
+    /// Закрывает файл индекса, чтобы папку можно было отключить.
+    pub fn close_db(&self) {
+        if let Ok(empty) = index::open(std::path::Path::new(":memory:")) { *self.db() = empty; }
+    }
+    pub fn open_data(&self) -> util::ApiResult<()> {
+        vault::init(&self.vault())?;
+        std::fs::create_dir_all(self.data.join("secure/blobs"))?;
+        config::ensure_token(&self.data)?;
+        self.pin.set(&config::read_json::<config::Secrets>(&self.data.join("secrets.json")).peer_fp);
+        // Вход по паролю закрывается при каждом открытии данных (запуск, повторное открытие).
+        if !crypt::encrypted(&self.data) { gate::reset(self); }
+        *self.db() = index::open(&self.data.join("index.db"))?;
+        Ok(())
+    }
 }
 
-#[derive(Default)]
-struct App {
-    counter: AtomicI64,
+async fn shutdown() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = term.recv() => {} }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
-/// Настройки для интерфейса (заголовок и т. п.).
-async fn get_config() -> Json<Config> { Json(config()) }
-
-/// Текущее значение счётчика.
-async fn get_counter(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({ "value": app.counter.load(Ordering::Relaxed) }))
-}
-
-/// Увеличить счётчик на step из config.toml.
-async fn add(State(app): State<Arc<App>>) -> Json<serde_json::Value> {
-    let v = app.counter.fetch_add(config().step, Ordering::Relaxed) + config().step;
-    Json(serde_json::json!({ "value": v }))
+fn router(app: Arc<App>, max_upload: usize) -> Router {
+    Router::new()
+        .route("/api/login", post(auth::login))
+        .route("/api/status", get(settings_api::status))
+        .route("/api/settings", post(settings_api::save))
+        .route("/api/token", get(settings_api::token))
+        .route("/api/tree", get(files_api::tree))
+        .route("/api/file", get(files_api::read).put(files_api::write).delete(files_api::remove))
+        .route("/api/folder", post(files_api::folder))
+        .route("/api/move", post(files_api::rename))
+        .route("/api/raw", get(files_api::raw))
+        .route("/api/upload", put(files_api::upload))
+        .route("/api/audio", put(voice::upload))
+        .route("/api/transcribe", post(voice::transcribe))
+        .route("/api/transcript", get(transcripts::get).post(voice::transcript))
+        .route("/api/transcript/edit", post(transcripts::edit))
+        .route("/api/map", get(geo::settings))
+        .route("/api/tile/{z}/{x}/{y}", get(geo::tile))
+        .route("/api/geocode", get(geo::find))
+        .route("/api/track", get(geo::state).post(geo::act))
+        .route("/api/local-models", get(local_models::list).post(local_models::action))
+        .route("/api/complete", post(assist::complete))
+        .route("/api/bases", get(bases::list).post(bases::create))
+        .route("/api/enrich", get(enrich::status).post(enrich::start).delete(enrich::stop))
+        .route("/api/enrich/note", get(enrich::get).delete(enrich::remove))
+        .route("/api/index", get(index_api::status).post(index_api::action))
+        .merge(calendar::routes())
+        .merge(plugins::routes())
+        .route("/api/pair", get(pair::status).post(pair::action))
+        .route("/api/pair/qr", get(pair::qr))
+        .route("/api/pair/scan", post(pair::scan))
+        .route("/api/search", get(search::handler))
+        .route("/api/graph", get(search::graph))
+        .route("/api/chat", get(chat::get).post(chat::send))
+        .route("/api/chat/summarize", post(chat::summarize))
+        .route("/api/secure/vaults", get(secure::list))
+        .route("/api/secure/vaults/{id}", post(secure::act))
+        .route("/api/secure/{id}/meta", get(secure::get_meta).put(secure::put_meta))
+        .route("/api/secure/{id}/blob/{blob}", get(secure::get_blob).put(secure::put_blob))
+        .route("/api/secure/{id}/blob/{blob}", delete(secure::delete_blob))
+        .route("/api/backup", get(backup::download))
+        .route("/api/import", post(import::begin))
+        .route("/api/import/file", put(import::file))
+        .route("/api/import/zip", put(import::archive))
+        .route("/api/lock", get(crypt::status).post(crypt::action))
+        .route("/api/services", get(services::list).post(services::control))
+        .route("/api/sync", post(sync::start))
+        .route("/api/sync/status", get(sync_state::status))
+        .route("/api/sync/auto", get(auto_sync::get).post(auto_sync::save))
+        .route("/api/chats", get(chats::list))
+        .route("/api/speech", get(speech::status).post(speech::action))
+        .route("/api/bases/engine", post(embed::choose))
+        .route("/api/peer/bases", get(peer::bases))
+        .route("/api/peer/tree", get(peer::tree))
+        .route("/api/peer/file", get(peer::file))
+        .route("/api/sync/manifest", get(sync::get_manifest))
+        .route("/api/sync/file", put(sync::put_file).delete(sync::delete_file))
+        .fallback_service(ServeDir::new("static"))
+        .layer(DefaultBodyLimit::max(max_upload))
+        .layer(middleware::from_fn_with_state(app.clone(), auth::guard))
+        .with_state(app)
 }
 
 #[tokio::main]
-async fn main() {
-    let app = Arc::new(App::default());
-    let router = Router::new()
-        .route("/api/config", get(get_config))
-        .route("/api/counter", get(get_counter))
-        .route("/api/add", post(add))
-        .fallback_service(ServeDir::new("static"))
-        .with_state(app);
-    let port = config().port;
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await.expect("порт занят — поменяйте port в config.toml");
-    println!("MY_DIA: http://127.0.0.1:{port}/");
-    axum::serve(listener, router).await.unwrap();
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = config::load();
+    // Переменные окружения нужны для Docker.
+    let data = PathBuf::from(std::env::var("MYDIA_DATA").unwrap_or(cfg.data_dir.clone()));
+    let bind: IpAddr = std::env::var("MYDIA_BIND").unwrap_or(cfg.bind.clone()).parse()?;
+    let pin = tls::Pin::default();
+    let app = Arc::new(App {
+        db: Mutex::new(index::open(std::path::Path::new(":memory:"))?),
+        // Без перенаправлений: API-ключ не должен уйти на чужой адрес. Подключения только по TLS 1.3, ноды — по отпечатку.
+        http: reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).use_preconfigured_tls(tls::client_config(&pin)).https_only(false).build()?,
+        embed_error: Mutex::new(None),
+        peer_error: Mutex::new(None),
+        speech: Default::default(),
+        syncing: Default::default(),
+        write_lock: Default::default(),
+        reindex: Default::default(),
+        session: Default::default(),
+        sync_lock: Default::default(),
+        paused: Default::default(),
+        service_lock: Default::default(),
+        enrich: Default::default(),
+        asr: Default::default(),
+        downloads: Default::default(),
+        pin,
+        gate: Default::default(),
+        track: Default::default(),
+        share: Default::default(),
+        active: Mutex::new(Instant::now()),
+        data: data.clone(),
+    });
+    if crypt::locked(&data) {
+        println!("Данные зашифрованы и заперты: введите пароль в браузере.");
+    } else {
+        app.open_data().map_err(|e| e.1)?;
+    }
+    tokio::spawn(index::background(app.clone()));
+    tokio::spawn(crypt::auto_lock(app.clone()));
+    tokio::spawn(auto_sync::background(app.clone()));
+    // Если доступ по сети был включён, открываем порт синхронизации снова.
+    if !crypt::locked(&data) && config::read_json::<config::Secrets>(&data.join("secrets.json")).sharing {
+        if let Err(e) = pair::listen(&app).await { eprintln!("{}", e.1); }
+    }
+    let router = router(app.clone(), cfg.max_upload_mb.max(1) * 1024 * 1024);
+    let listener = tokio::net::TcpListener::bind((bind, cfg.port)).await
+        .map_err(|e| format!("не удалось открыть порт {}: {e} — поменяйте port в config.toml", cfg.port))?;
+    // Именно localhost: по IP-адресу браузер не даёт пользоваться YubiKey.
+    println!("MY_DIA: http://localhost:{}/", cfg.port);
+    println!("Данные: {}", data.display());
+    if !bind.is_loopback() {
+        println!("Нода доступна из сети. Токен для входа — в {}", data.join("secrets.json").display());
+    }
+    tokio::select! {
+        r = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()) => r?,
+        _ = shutdown() => {}
+    }
+    // Программа распознавания держит файлы открытыми — завершаем её первой.
+    app.asr.lock().await.take();
+    // Выключая ноду, не оставляем расшифрованную папку открытой.
+    if let Err(e) = crypt::lock(&app).await { eprintln!("не удалось запереть данные: {}", e.1); }
+    Ok(())
 }

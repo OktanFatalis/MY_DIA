@@ -1,0 +1,142 @@
+//! Инструменты ИИ. Писать можно только в notes/, перезаписи и удаления нет.
+use crate::{calendar, index, search, util::{stamp, write_atomic, ApiError}, vault, App};
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+pub struct Spec { pub name: &'static str, pub description: &'static str, pub schema: Value }
+
+pub struct Tools {
+    pub app: Arc<App>,
+    /// Разрешено ли читать базу (выключатель «искать в базе»).
+    pub can_read: bool,
+    pub bases: Vec<String>,
+    /// Разрешено ли менять заметки и календарь: только когда пользователь об этом просит.
+    pub can_write: bool,
+    /// Что ИИ изменил — показывается пользователю.
+    pub actions: Vec<String>,
+}
+
+fn object(props: &[(&str, &str)]) -> Value {
+    let map: serde_json::Map<String, Value> = props.iter()
+        .map(|(n, d)| (n.to_string(), json!({ "type": "string", "description": d }))).collect();
+    json!({ "type": "object", "properties": map, "required": props.iter().map(|p| p.0).collect::<Vec<_>>() })
+}
+
+fn err(e: ApiError) -> String { e.1 }
+
+/// Папку от модели приводим к виду notes/...
+pub fn asks_to_write(message: &str) -> bool {
+    const WORDS: [&str; 17] = ["сохран", "запиш", "запис", "добав", "созда", "заметк", "допиш", "внеси", "занеси", "календар", "заплан", "напомн", "событи", "save", "note", "remind", "event"];
+    let lower = message.to_lowercase();
+    WORDS.iter().any(|w| lower.contains(w))
+}
+
+pub fn notes_dir(folder: &str) -> String {
+    let f = folder.trim().trim_matches('/');
+    let f = f.strip_prefix("notes/").unwrap_or(if f == "notes" { "" } else { f });
+    if f.is_empty() { "notes".into() } else { format!("notes/{f}") }
+}
+
+impl Tools {
+    pub fn specs(&self) -> Vec<Spec> {
+        let mut v = vec![Spec { name: "list_folders", description: "Список папок в личных заметках.", schema: object(&[]) }];
+        let writing = [
+            Spec { name: "create_note", description: "Создать новую заметку. Существующие файлы не перезаписываются.",
+                schema: object(&[("folder", "Папка внутри notes, например «Идеи». Пустая строка — корень."),
+                    ("title", "Название заметки"), ("content", "Текст в Markdown")]) },
+            Spec { name: "append_note", description: "Дописать текст в конец существующей заметки из notes/.",
+                schema: object(&[("path", "Путь вида notes/Папка/Название.md"), ("content", "Что дописать")]) },
+        ];
+        v.extend(writing);
+        v.push(Spec { name: "create_event", description: "Добавить событие в календарь пользователя.",
+            schema: object(&[("date", "Дата ГГГГ-ММ-ДД"), ("time", "Время ЧЧ:ММ или пустая строка"), ("title", "Название"), ("text", "Подробности или пустая строка")]) });
+        // Маленькие модели охотно «сохраняют» всё подряд, поэтому без просьбы запись не предлагаем.
+        if !self.can_write { v.retain(|s| s.name == "list_folders"); }
+        if self.can_read {
+            v.push(Spec { name: "list_events", description: "События календаря за период.",
+                schema: object(&[("from", "Начало ГГГГ-ММ-ДД"), ("to", "Конец ГГГГ-ММ-ДД")]) });
+            v.push(Spec { name: "search_notes", description: "Поиск по базе знаний пользователя.", schema: object(&[("query", "Что искать")]) });
+            v.push(Spec { name: "read_note", description: "Прочитать заметку целиком.", schema: object(&[("path", "Путь из результатов поиска")]) });
+        }
+        v
+    }
+
+    pub async fn call(&mut self, name: &str, input: &Value) -> Result<String, String> {
+        if !self.can_write && ["create_note", "append_note", "create_event"].contains(&name) {
+            return Err("пользователь не просил ничего сохранять".into());
+        }
+        let arg = |k: &str| input[k].as_str().ok_or_else(|| format!("нет параметра {k}"));
+        let root = self.app.vault();
+        match name {
+            "list_folders" => {
+                let dirs: Vec<String> = vault::list(&root).into_iter()
+                    .filter(|e| e.dir && vault::base_of(&e.path) == "notes").map(|e| e.path).collect();
+                Ok(if dirs.is_empty() { "Папок пока нет, есть только notes/".into() } else { dirs.join("\n") })
+            }
+            "create_note" => {
+                let (title, content) = (arg("title")?, arg("content")?);
+                let dir = notes_dir(input["folder"].as_str().unwrap_or(""));
+                let _lock = self.app.write_lock.lock().await;
+                let (rel, full) = vault::free_path(&root, &dir, &vault::safe_name(title), ".md").map_err(err)?;
+                let body = format!("---\ncreated: {}\nsource: ai\n---\n\n{}\n", stamp(), content.trim());
+                write_atomic(&full, body.as_bytes()).map_err(|e| e.to_string())?;
+                self.app.reindex.notify_one();
+                self.actions.push(format!("Создана заметка {rel}"));
+                Ok(format!("Сохранено: {rel}"))
+            }
+            "append_note" => {
+                let (path, content) = (arg("path")?, arg("content")?);
+                if vault::base_of(path) != "notes" || !path.ends_with(".md") {
+                    return Err("дописывать можно только в .md внутри notes/".into());
+                }
+                let full = vault::resolve_writable(&root, path).map_err(err)?;
+                let _lock = self.app.write_lock.lock().await;
+                let mut text = std::fs::read_to_string(&full).map_err(|_| "заметка не найдена".to_string())?;
+                text = format!("{}\n\n{}\n", text.trim_end(), content.trim());
+                write_atomic(&full, text.as_bytes()).map_err(|e| e.to_string())?;
+                self.app.reindex.notify_one();
+                self.actions.push(format!("Дополнена заметка {path}"));
+                Ok(format!("Дописано в {path}"))
+            }
+            "create_event" => {
+                let event = calendar::New { date: arg("date")?.into(), time: input["time"].as_str().unwrap_or("").into(),
+                    title: arg("title")?.into(), text: input["text"].as_str().unwrap_or("").into() };
+                let rel = calendar::create(&self.app, event).await.map_err(err)?;
+                self.actions.push(format!("Событие добавлено: {rel}"));
+                Ok(format!("Добавлено: {rel}"))
+            }
+            "list_events" if self.can_read => {
+                let events = calendar::list(&self.app, arg("from")?, arg("to")?);
+                if events.is_empty() { return Ok("Событий нет".into()); }
+                Ok(events.iter().map(|e| format!("{} {} {} [{}]", e.date, e.time, e.title, e.path)).collect::<Vec<_>>().join("\n"))
+            }
+            "search_notes" if self.can_read => {
+                index::rescan(&self.app).await.map_err(err)?;
+                let hits = search::search(&self.app, arg("query")?, &self.bases, 8).await.map_err(err)?;
+                if hits.is_empty() { return Ok("Ничего не найдено".into()); }
+                Ok(hits.iter().map(|h| format!("[{}]\n{}", h.path, h.text)).collect::<Vec<_>>().join("\n\n---\n\n"))
+            }
+            "read_note" if self.can_read => {
+                let path = arg("path")?;
+                if !self.bases.is_empty() && !self.bases.iter().any(|b| b == vault::scope_of(path)) { return Err("эта база сейчас не выбрана".into()); }
+                let full = vault::resolve(&root, path).map_err(err)?;
+                let text = std::fs::read_to_string(full).map_err(|_| "заметка не найдена".to_string())?;
+                Ok(text.chars().take(20_000).collect())
+            }
+            _ => Err(format!("нет инструмента {name}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn folders_stay_in_notes() {
+        assert!(super::asks_to_write("Сохрани это") && super::asks_to_write("добавь в календарь"));
+        assert!(!super::asks_to_write("Напиши рассказ про море"));
+        assert_eq!(super::notes_dir(""), "notes");
+        assert_eq!(super::notes_dir("/notes/"), "notes");
+        assert_eq!(super::notes_dir("notes/Идеи"), "notes/Идеи");
+        assert_eq!(super::notes_dir("archive/x"), "notes/archive/x");
+    }
+}

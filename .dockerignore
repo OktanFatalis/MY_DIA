@@ -1,0 +1,11 @@
+target
+data
+data.*
+android
+data.*
+.git
+.rb
+whisper/.venv/
+whisper/models/
+whisper/*.log
+whisper/*.pid

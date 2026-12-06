@@ -2,26 +2,221 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MY_DIA</title>
+<link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/app.css">
+<link rel="stylesheet" href="/chat.css">
+<link rel="stylesheet" href="/board.css">
+<link rel="stylesheet" href="/media.css">
+<link rel="stylesheet" href="/vault.css">
+<link rel="stylesheet" href="/calendar.css">
+<link rel="stylesheet" href="/plugins.css">
+<link rel="stylesheet" href="/input.css">
+<link rel="stylesheet" href="/kanban.css">
+<link rel="stylesheet" href="/mobile.css">
+<link rel="stylesheet" href="/chats.css">
+<link rel="stylesheet" href="/polish.css">
+<link rel="stylesheet" href="/dialogs.css">
+<link rel="stylesheet" href="/tour.css">
+<link rel="stylesheet" href="/pdf.css">
+<link rel="stylesheet" href="/map.css">
 </head>
 <body>
-<header class="topbar">
-  <span class="logo">◆</span>
-  <h1 id="page-title">Моё приложение</h1>
-</header>
-<main class="content">
-  <section class="hero-card">
-    <h2 class="hero-title">Привет! Это шаблон веб-приложения</h2>
-    <p class="hero-text">Откройте его в Rust Builder → «Предпросмотр», нажмите F12 или кнопку «RB», кликните любой элемент и опишите, что поменять.</p>
-    <div class="counter-row">
-      <span class="counter-label">Счётчик:</span>
-      <span class="counter-value" id="counter-value">0</span>
-      <button class="btn-primary" id="add-button">Добавить</button>
+<aside id="sidebar">
+  <div class="workspace">
+    <span class="logo">◆</span><strong id="workspace-name">MY_DIA</strong>
+    <button class="icon-button" id="theme-button" data-icon="theme" title="Тема"></button>
+  </div>
+  <button class="search-trigger" id="search-button" data-icon="search"><span>Поиск</span><kbd>Ctrl K</kbd></button>
+  <nav id="rail">
+    <button class="nav-item" id="nav-chat" data-view="chat" data-icon="navChat" title="Чат"><span>Чат</span></button>
+    <button class="nav-item" id="nav-files" data-view="files" data-icon="navNotes" title="Заметки"><span>Заметки</span></button>
+    <button class="nav-item" id="nav-calendar" data-view="calendar" data-icon="navCalendar" title="Календарь"><span>Календарь</span></button>
+    <button class="nav-item" id="nav-settings" data-view="settings" data-icon="navSettings" title="Настройки"><span>Настройки</span></button>
+  </nav>
+  <div class="side-panel" id="side-chat">
+    <div class="panel-head"><span>Чаты</span><button class="icon-button" id="new-chat-button" data-icon="plus" title="Новый чат"></button></div>
+    <ul class="list" id="chat-list"></ul>
+  </div>
+  <div class="side-panel" id="side-files">
+    <div class="panel-head"><span>Файлы</span>
+      <button class="icon-button" id="new-note-button" data-icon="plus" title="Новая заметка"></button>
+      <button class="icon-button" id="today-button" data-icon="today" title="Дневник за сегодня"></button>
+      <button class="icon-button" id="new-folder-button" data-icon="folderPlus" title="Новая папка"></button>
+      <button class="icon-button" id="new-board-button" data-icon="board" title="Новый холст"></button>
+      <button class="icon-button" id="upload-button" data-icon="upload" title="Загрузить в папку"></button>
+      <button class="icon-button" id="graph-button" data-icon="graph" title="Граф"></button>
+      <button class="icon-button" id="vault-button" data-icon="lock" title="Сейф"></button>
+      <input id="upload-input" type="file" multiple hidden>
+    </div>
+    <div id="notes-search"></div>
+    <div id="note-results" hidden></div>
+    <div id="file-tree"></div>
+  </div>
+  <button id="index-pill" hidden><span id="index-pill-text"></span><progress id="index-pill-bar" max="1" value="0"></progress></button>
+</aside>
+<div id="drawer-shade"></div>
+
+<main id="main">
+  <section class="view" id="view-chat">
+    <header class="view-header">
+      <button class="icon-button menu-button" data-icon="menu" title="Список"></button>
+      <h1 class="view-title" id="chat-title">Новый чат</h1>
+      <span id="chat-badge" hidden></span>
+      <button class="icon-button" id="summarize-button" data-icon="save" title="Конспект в заметки" hidden></button>
+      <button class="icon-button" id="header-new-chat" data-icon="plus" title="Новый чат"></button>
+    </header>
+    <div id="chat-messages"></div>
+    <form id="composer">
+      <button type="button" class="icon-button" id="expand-button" data-icon="expand" title="Развернуть поле"></button>
+      <div id="attach-strip" hidden></div>
+      <textarea id="chat-input" rows="1" placeholder="Сообщение"></textarea>
+      <div id="record-bar" hidden>
+        <div class="record-head"><span class="record-dot"></span><span id="record-title">Запись</span><span id="record-time">0:00</span></div>
+        <canvas id="record-wave"></canvas>
+        <div id="live-text"><span id="live-hint">Говорите…</span><span id="live-words"></span><div class="warn" id="live-error"></div></div>
+        <div class="record-actions">
+          <button type="button" class="record-button" id="record-cancel" data-icon="close" title="Отменить"></button>
+          <span class="record-orb"><span id="record-halo"></span><span class="record-core" data-icon="mic"></span></span>
+          <button type="button" class="record-button primary" id="record-done" data-icon="check" title="Готово"></button>
+        </div>
+      </div>
+      <div class="composer-row">
+        <button type="button" class="icon-button round" id="attach-button" data-icon="plus" title="Добавить фото, файл или запись"></button>
+        <button type="button" class="icon-button round" id="chat-settings" data-icon="gear" title="Настройки чата"><span id="gear-badge"></span></button>
+        <!-- Состояние настроек; управляются из меню шестерёнки. -->
+        <span hidden><button type="button" id="use-search" class="toggle active" aria-pressed="true"></button><button type="button" id="think-button" class="toggle" aria-pressed="false"></button><select id="model-select"></select><button type="button" id="voice-note-button"></button></span>
+        <span class="spacer"></span>
+        <button type="button" class="icon-button primary action-button" id="mic-button" data-icon="mic" title="Голосовой ввод"></button>
+        <button type="submit" class="icon-button primary action-button" id="send-button" data-icon="send" title="Отправить" hidden></button>
+      </div>
+    </form>
+  </section>
+
+  <section class="view" id="view-files">
+    <header class="view-header">
+      <button class="icon-button menu-button" data-icon="menu" title="Файлы"></button>
+      <h1 class="view-title" id="file-title">Заметки</h1>
+      <span class="hint" id="save-state"></span>
+      <div class="toolbar" id="file-actions" hidden>
+        <span class="segmented" id="file-modes"><button type="button" class="seg-page" data-icon="file" title="Страница"></button><button type="button" class="seg-canvas" data-icon="board" title="Холст"></button><button type="button" class="seg-kanban" data-icon="kanban" title="Канбан"></button></span>
+        <button class="icon-button" id="insert-button" data-icon="plus" title="Вставить запись, фото или файл"></button>
+        <button class="icon-button" id="assist-button" data-icon="spark" title="Помощь ИИ"></button>
+        <button class="icon-button" id="enrich-button" data-icon="enrich" title="Обогатить для поиска"></button>
+        <button class="icon-button" id="mode-button" data-icon="edit" title="Редактировать"></button>
+        <button class="icon-button" id="copy-button" data-icon="copy" title="Копировать в заметки" hidden></button>
+        <button class="icon-button" id="move-button" data-icon="move" title="Переместить"></button>
+        <button class="icon-button danger" id="delete-button" data-icon="trash" title="В корзину"></button>
+      </div>
+    </header>
+    <div class="empty" id="file-empty"><button class="btn-primary" id="empty-new-note" data-icon="plus"><span>Новая заметка</span></button></div>
+    <div id="format-bar" hidden></div>
+    <textarea id="editor" spellcheck="true" placeholder="Пишите. «/» — вставить блок" hidden></textarea>
+    <article class="markdown" id="preview" hidden></article>
+    <canvas id="graph" hidden></canvas>
+    <div id="graph-tools" hidden></div>
+    <div id="kanban" hidden></div>
+    <details id="enrichment" hidden><summary>Обогащение для поиска</summary><div id="enrichment-text"></div></details>
+    <menu id="slash-menu" hidden></menu>
+  </section>
+
+  <section class="view" id="view-calendar"></section>
+
+  <section class="view" id="view-boards">
+    <header class="view-header">
+      <button class="icon-button menu-button" data-icon="menu" title="Файлы"></button>
+      <h1 class="view-title" id="board-title">Холст</h1>
+      <span class="hint" id="board-state"></span>
+      <span class="segmented" id="board-modes"><button type="button" class="seg-page" data-icon="file" title="Страница"></button><button type="button" class="seg-canvas" data-icon="board" title="Холст"></button><button type="button" class="seg-kanban" data-icon="kanban" title="Канбан"></button></span>
+    </header>
+    <div id="board" hidden>
+      <div id="board-world"><svg id="board-lines"></svg><div id="board-nodes"></div></div>
+      <div id="board-tools"></div>
     </div>
   </section>
+
+  <section class="view" id="view-vault"><header class="view-header"><button type="button" class="icon-button" id="vault-back" data-icon="left" title="Назад"></button><h1 class="view-title">Сейфы</h1></header><div class="page" id="vault-root"></div></section>
+  <section class="view" id="view-settings"><header class="view-header"><h1 class="view-title">Настройки</h1></header><div class="page" id="settings-root"></div></section>
 </main>
-<script src="/app.js"></script>
+
+<dialog id="search-dialog">
+  <input class="input" id="search-input" type="search" placeholder="Поиск по всей базе" autocomplete="off">
+  <div id="search-results"></div>
+</dialog>
+<dialog id="login-dialog">
+  <form id="login-form">
+    <h2>Вход</h2>
+    <input class="input" id="login-token" type="password" autocomplete="current-password" placeholder="Токен" required>
+    <button class="btn-primary" id="login-button">Войти</button>
+  </form>
+</dialog>
+<div id="toast" hidden></div>
+
+<script src="/js/icons.js"></script>
+<script src="/js/core.js"></script>
+<script src="/js/clipboard.js"></script>
+<script src="/js/dialogs.js"></script>
+<script src="/js/stream.js"></script>
+<script src="/js/md.js"></script>
+<script src="/js/files.js"></script>
+<script src="/js/editor.js"></script>
+<script src="/js/graph.js"></script>
+<script src="/js/graph-input.js"></script>
+<script src="/js/audio-util.js"></script>
+<script src="/js/recorder-ui.js"></script>
+<script src="/js/voice.js"></script>
+<script src="/js/transcript.js"></script>
+<script src="/js/player.js"></script>
+<script src="/js/pdf-view.js"></script>
+<script src="/js/bases.js"></script>
+<script src="/js/smooth.js"></script>
+<script src="/js/attach.js"></script>
+<script src="/js/camera.js"></script>
+<script src="/js/model-picker.js"></script>
+<script src="/js/peer-bases.js"></script>
+<script src="/js/chat-menu.js"></script>
+<script src="/js/chat-list.js"></script>
+<script src="/js/chat-groups.js"></script>
+<script src="/js/chat.js"></script>
+<script src="/js/calendar.js"></script>
+<script src="/js/calendar-grid.js"></script>
+<script src="/js/calendar-swipe.js"></script>
+<script src="/js/calendar-zoom.js"></script>
+<script src="/js/calendar-edit.js"></script>
+<script src="/js/board.js"></script>
+<script src="/js/board-input.js"></script>
+<script src="/js/board-link.js"></script>
+<script src="/js/assist.js"></script>
+<script src="/js/vault-crypto.js"></script>
+<script src="/js/vault.js"></script>
+<script src="/js/vault-docs.js"></script>
+<script src="/js/vaults.js"></script>
+<script src="/js/settings.js"></script>
+<script src="/js/data-ui.js"></script>
+<script src="/js/sync-ui.js"></script>
+<script src="/js/status-ui.js"></script>
+<script src="/js/models-ui.js"></script>
+<script src="/js/kanban.js"></script>
+<script src="/js/media-ui.js"></script>
+<script src="/js/security.js"></script>
+<script src="/js/mode-ui.js"></script>
+<script src="/js/obsidian-shim.js"></script>
+<script src="/js/plugins.js"></script>
+<script src="/js/map-core.js"></script>
+<script src="/js/map-input.js"></script>
+<script src="/js/map-layers.js"></script>
+<script src="/js/geo.js"></script>
+<script src="/js/geo-track.js"></script>
+<script src="/js/map-ui.js"></script>
+<script src="/js/map-pick.js"></script>
+<script src="/js/insert.js"></script>
+<script src="/js/text-tools.js"></script>
+<script src="/js/selection.js"></script>
+<script src="/js/press.js"></script>
+<script src="/js/notes-search.js"></script>
+<script src="/js/mobile.js"></script>
+<script src="/js/tour.js"></script>
+<script src="/js/start.js"></script>
 </body>
 </html>

@@ -1,0 +1,16 @@
+# Нода в Docker. Порт открыт только на самом хосте; для доступа по VPN замените 127.0.0.1 на адрес WireGuard.
+# Внутри контейнера всегда нужен токен: docker compose exec mydia cat /data/secrets.json
+services:
+  mydia:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - mydia-data:/data
+      - ./config.toml:/app/config.toml:ro
+    # Чтобы достучаться до Ollama на хосте, укажите в настройках http://host.docker.internal:11434/v1
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+volumes:
+  mydia-data:

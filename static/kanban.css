@@ -1,0 +1,24 @@
+/* Канбан */
+#kanban { flex: 1; min-height: 0; display: flex; gap: 12px; align-items: flex-start; overflow: auto; padding: 14px; user-select: none; -webkit-user-select: none; }
+.kanban-column { display: flex; flex-direction: column; gap: 8px; flex: 0 0 272px; max-height: 100%; background: var(--side); border: 1px solid var(--line); border-radius: 14px; padding: 10px; transition: border-color .15s; }
+.kanban-column.drop { border-color: var(--accent); }
+.kanban-column header { display: flex; align-items: center; gap: 8px; }
+.kanban-column h3 { flex: 1; min-width: 0; margin: 0; padding: 0 4px; font-size: 14px; overflow-wrap: anywhere; cursor: text; }
+.kanban-count { font-size: 12px; color: var(--muted); background: var(--hover); border-radius: 10px; padding: 0 8px; }
+.kanban-cards { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; min-height: 24px; }
+.kanban-card { display: flex; gap: 8px; align-items: flex-start; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; box-shadow: var(--shadow); cursor: grab; touch-action: pan-x pan-y; }
+.kanban-card input { margin-top: 5px; flex: none; }
+.kanban-card.done .kanban-text { color: var(--muted); text-decoration: line-through; }
+.kanban-card.dragging { opacity: .35; }
+.kanban-ghost { position: fixed; z-index: 40; box-shadow: 0 12px 30px #0005; pointer-events: none; }
+.kanban-card.drop-before { box-shadow: 0 -4px 0 -1px var(--accent); }
+.kanban-text { flex: 1; min-width: 0; font-size: 14px; }
+.kanban-text p { margin: 0; }
+.kanban-remove.icon-button { width: 24px; height: 24px; opacity: 0; }
+.kanban-remove .icon { width: 14px; height: 14px; }
+.kanban-card:hover .kanban-remove, .kanban-remove:focus-visible { opacity: 1; }
+.kanban-edit { width: 100%; background: var(--bg); border: 1px solid var(--accent); border-radius: 8px; padding: 4px 6px; resize: vertical; font-size: 14px; }
+.kanban-add { width: 100%; font-size: 14px; }
+#kanban-new-column { flex: none; }
+@media (max-width: 760px) { #kanban { scroll-snap-type: x proximity; } .kanban-column { flex-basis: 82vw; scroll-snap-align: start; } }
+@media (pointer: coarse) { .kanban-remove.icon-button { opacity: .6; } }

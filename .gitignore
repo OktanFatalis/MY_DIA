@@ -1,2 +1,11 @@
 target/
 .rb/
+data/
+data.*
+android/build/
+android/cache/
+android/signing.keystore
+whisper/.venv/
+whisper/models/
+whisper/*.log
+whisper/*.pid
