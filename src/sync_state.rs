@@ -1,5 +1,5 @@
 //! Что происходит с синхронизацией прямо сейчас и чем кончилась прошлая: плашка в настройках.
-use crate::{config::{self, Secrets}, sync::{self, Manifest, Peer, Step}, util::ApiResult, App};
+use crate::{config, mesh, swarm, sync::{self, Manifest, Peer, Step}, util::ApiResult, App};
 use axum::{extract::{Query, State}, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -27,26 +27,30 @@ pub fn touched(app: &App) { progress(app).incoming = now(); }
 #[derive(Deserialize)]
 pub struct Check { #[serde(default)] check: bool }
 
-/// check=true сравнивает обе ноды и считает, сколько файлов расходятся.
+/// check=true сравнивает эту ноду с каждой ближней нодой роя и считает, сколько файлов расходятся.
 pub async fn status(State(app): State<Arc<App>>, Query(q): Query<Check>) -> ApiResult<Json<Value>> {
-    let secrets: Secrets = config::read_json(&app.data.join("secrets.json"));
     let current = progress(&app).clone();
     let last: Last = config::read_json(&app.data.join("sync-last.json"));
+    let s = swarm::load(&app);
+    let names: Vec<String> = mesh::live(&app).nodes.values().map(|n| n.name.clone()).collect();
     let (mut pending, mut online, mut problem) = (None, None, None);
-    if q.check && !current.running && !secrets.peer_url.is_empty() {
-        let url = secrets.peer_url.trim_end_matches('/').to_string();
-        let peer = Peer { app: &app, url: url.clone(), token: secrets.peer_token.clone() };
-        match sync::remote_manifest(&peer, 15).await {
-            Ok(remote) => {
-                let root = app.vault();
-                let local = tokio::task::spawn_blocking(move || sync::manifest(&root)).await??;
-                let base: Manifest = config::read_json(&sync::state_file(&app, &url));
-                pending = Some(sync::plan(&local, &remote, &base).iter().filter(|s| s.1 != Step::Agree).count());
-                online = Some(true);
+    if let (true, false, Some(s)) = (q.check, current.running, &s) {
+        let targets = mesh::sync_targets(&app);
+        if targets.is_empty() && !names.is_empty() { (online, problem) = (Some(false), Some("нет прямой связи ни с одной нодой роя".to_string())); }
+        let root = app.vault();
+        let local = tokio::task::spawn_blocking(move || sync::manifest(&root)).await??;
+        for (id, name, url) in targets {
+            let peer = Peer { app: &app, url, token: s.token() };
+            match sync::remote_manifest(&peer, 15).await {
+                Ok(remote) => {
+                    let base: Manifest = config::read_json(&sync::state_file(&app, &id));
+                    *pending.get_or_insert(0) += sync::plan(&local, &remote, &base).iter().filter(|s| s.1 != Step::Agree).count();
+                    online = Some(true);
+                }
+                Err(e) => { problem = Some(format!("{name}: {}", e.1)); online = online.or(Some(false)); }
             }
-            Err(e) => (online, problem) = (Some(false), Some(e.1)),
         }
     }
-    Ok(Json(json!({ "peer": secrets.peer_url, "sharing": secrets.sharing, "progress": current, "pending": pending,
+    Ok(Json(json!({ "peer": names.join(", "), "sharing": s.is_some(), "progress": current, "pending": pending,
         "online": online, "problem": problem, "last_at": last.at, "last_ok": last.ok, "now": now() })))
 }

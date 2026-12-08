@@ -63,4 +63,10 @@ dialog.modal::backdrop { background: #0008; backdrop-filter: blur(2px); }
 .mode-mark { display: grid; place-content: center; width: 40px; height: 40px; border-radius: 12px; color: var(--accent); background: #1e96eb1f; }
 .mode-text { font-size: 13px; color: var(--muted); line-height: 1.45; }
 .mode-now { position: absolute; top: 10px; right: 12px; font-size: 11px; color: var(--accent); border: 1px solid currentColor; border-radius: 10px; padding: 0 7px; }
-#first-mode { width: min(620px, calc(100vw - 24px)); }
+#first-mode, #first-swarm { width: min(620px, calc(100vw - 24px)); }
+.node-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.node-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.node-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--muted); }
+.node-row.online .node-dot { background: #34a853; }
+.node-primary { opacity: .35; }
+.node-primary.active { opacity: 1; color: var(--accent); }

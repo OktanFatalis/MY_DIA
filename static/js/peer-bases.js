@@ -66,7 +66,7 @@ async function searchPanel(box, menu) {
       pair.peer ? head('peer') : null,
       ...(theirs ? theirs.map((b) => row('peer', b, peer, (list) => saveBases(bases.selected, all.length, list))) : []),
       pair.peer && !theirs ? el('div', { class: 'hint model-offline' }, problem || 'Загружаю…') : null,
-      pair.peer ? null : el('div', { class: 'hint model-offline' }, 'Подключите другую ноду в «Настройках → Синхронизация», чтобы искать и в её базах.'),
+      pair.peer ? null : el('div', { class: 'hint model-offline' }, 'Подключите другие устройства в «Настройках → Хранилище и рой», чтобы искать и в их базах.'),
       textButton('plus', 'Новая база', async () => { menu.close(); await createBase(); }, { id: 'base-new', class: 'btn menu-item' }),
     ].filter(Boolean));
     menu.place();

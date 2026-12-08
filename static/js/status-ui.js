@@ -49,7 +49,7 @@ const NETWORKS = { wifi: 'Wi-Fi', mobile: 'мобильная сеть', none: '
 
 /** Режим синхронизации и по какой сети её можно вести. */
 function syncPlanBody(info, redraw) {
-  const { plan, network, allowed } = info;
+  const { plan, network, allowed, mobile_max_mb: limit } = info;
   const save = async (patch) => redraw(await api('/api/sync/auto', { json: { ...plan, ...patch } }));
   const choice = (id, options, value, key) => el('div', { class: 'segmented choice', id }, options.map(([v, label, name]) =>
     el('button', { type: 'button', class: v === value ? 'active' : '', id: id + '-' + v, 'aria-pressed': String(v === value), onclick: safe(() => save({ [key]: v })) }, icon(name), el('span', {}, label))));
@@ -62,7 +62,7 @@ function syncPlanBody(info, redraw) {
     choice('sync-net', [[true, 'Только Wi-Fi', 'wifi'], [false, 'Wi-Fi и мобильная', 'globe']], plan.wifi_only, 'wifi_only'),
     el('div', { class: 'net-line ' + (allowed ? 'ok' : 'warn'), id: 'sync-network' }, icon(network === 'mobile' ? 'globe' : 'wifi'),
       el('span', {}, 'Сейчас: ' + NETWORKS[network] + (allowed ? '' : ' — синхронизация на паузе'))),
-    plan.wifi_only ? null : el('p', { class: 'hint' }, 'По мобильной сети другая нода видна только через VPN (например, WireGuard).'),
+    plan.wifi_only ? null : el('p', { class: 'hint', id: 'sync-mobile-hint' }, 'По мобильной сети файлы больше ' + limit + ' МБ (аудио, видео, фото) ждут Wi-Fi. Остальное синхронизируется с любой доступной нодой: напрямую, через VPN, интернет или через другие ноды.'),
   ].filter(Boolean);
 }
 

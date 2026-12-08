@@ -23,20 +23,27 @@ mod index;
 mod index_api;
 mod llm;
 mod local_models;
+mod log;
+mod mesh;
+mod mesh_net;
 mod models;
 mod pair;
 mod peer;
 mod plugins;
+mod relay;
 mod search;
 mod secure;
 mod services;
 mod settings_api;
 mod speech;
 mod stream;
+mod swarm;
+mod swarm_api;
 mod sync;
 mod sync_state;
 mod tls;
 mod tools;
+mod tunnel;
 mod geo;
 mod transcripts;
 mod util;
@@ -67,8 +74,12 @@ pub struct App {
     pub enrich: Mutex<enrich::Progress>,
     pub asr: tokio::sync::Mutex<Option<asr::Daemon>>,
     pub downloads: local_models::Jobs,
-    /// Отпечаток сертификата сопряжённой ноды: только ему доверяют при синхронизации.
+    /// Отпечатки сертификатов нод роя: только им доверяют при синхронизации.
     pub pin: tls::Pin,
+    /// Карта роя, пути и обратные каналы.
+    pub mesh: mesh::State,
+    /// Перемерить пути до нод, не дожидаясь срока.
+    pub mesh_kick: AtomicBool,
     /// Вход по паролю закрыт.
     pub gate: AtomicBool,
     /// Идущая запись маршрута.
@@ -103,7 +114,8 @@ impl App {
         vault::init(&self.vault())?;
         std::fs::create_dir_all(self.data.join("secure/blobs"))?;
         config::ensure_token(&self.data)?;
-        self.pin.set(&config::read_json::<config::Secrets>(&self.data.join("secrets.json")).peer_fp);
+        mesh::restore(self);
+        self.mesh_kick.store(true, std::sync::atomic::Ordering::Relaxed);
         // Вход по паролю закрывается при каждом открытии данных (запуск, повторное открытие).
         if !crypt::encrypted(&self.data) { gate::reset(self); }
         *self.db() = index::open(&self.data.join("index.db"))?;
@@ -151,7 +163,8 @@ fn router(app: Arc<App>, max_upload: usize) -> Router {
         .route("/api/index", get(index_api::status).post(index_api::action))
         .merge(calendar::routes())
         .merge(plugins::routes())
-        .route("/api/pair", get(pair::status).post(pair::action))
+        .route("/api/pair", get(pair::status))
+        .route("/api/swarm", get(swarm_api::status).post(swarm_api::action))
         .route("/api/pair/qr", get(pair::qr))
         .route("/api/pair/scan", post(pair::scan))
         .route("/api/search", get(search::handler))
@@ -171,6 +184,7 @@ fn router(app: Arc<App>, max_upload: usize) -> Router {
         .route("/api/services", get(services::list).post(services::control))
         .route("/api/sync", post(sync::start))
         .route("/api/sync/status", get(sync_state::status))
+        .route("/api/logs", get(log::get))
         .route("/api/sync/auto", get(auto_sync::get).post(auto_sync::save))
         .route("/api/chats", get(chats::list))
         .route("/api/speech", get(speech::status).post(speech::action))
@@ -211,6 +225,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         asr: Default::default(),
         downloads: Default::default(),
         pin,
+        mesh: Default::default(),
+        mesh_kick: AtomicBool::new(true),
         gate: Default::default(),
         track: Default::default(),
         share: Default::default(),
@@ -225,9 +241,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(index::background(app.clone()));
     tokio::spawn(crypt::auto_lock(app.clone()));
     tokio::spawn(auto_sync::background(app.clone()));
-    // Если доступ по сети был включён, открываем порт синхронизации снова.
-    if !crypt::locked(&data) && config::read_json::<config::Secrets>(&data.join("secrets.json")).sharing {
-        if let Err(e) = pair::listen(&app).await { eprintln!("{}", e.1); }
+    tokio::spawn(mesh_net::background(app.clone()));
+    tokio::spawn(mesh_net::beacon(app.clone()));
+    // Нода в рое: открываем порт роя. Сервер без интерфейса может войти в рой по переменным окружения.
+    if !crypt::locked(&data) {
+        swarm_api::from_env(&app).await;
+        if swarm::load(&app).is_some() { if let Err(e) = pair::listen(&app).await { crate::log!("swarm", "{}", e.1); } }
     }
     let router = router(app.clone(), cfg.max_upload_mb.max(1) * 1024 * 1024);
     let listener = tokio::net::TcpListener::bind((bind, cfg.port)).await

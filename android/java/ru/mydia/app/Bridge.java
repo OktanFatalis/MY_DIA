@@ -97,7 +97,8 @@ final class Bridge {
         StringBuilder out = new StringBuilder();
         for (String name : new String[] {"chat.log", "embed.log", "node.log"}) {
             out.append("── ").append(name).append('\n');
-            try (RandomAccessFile file = new RandomAccessFile(new File(app.getFilesDir(), name), "r")) {
+            File dir = app.getExternalFilesDir(null);
+            try (RandomAccessFile file = new RandomAccessFile(new File(dir != null ? dir : app.getFilesDir(), name), "r")) {
                 byte[] tail = new byte[(int) Math.min(file.length(), 2500)];
                 file.seek(file.length() - tail.length);
                 file.readFully(tail);

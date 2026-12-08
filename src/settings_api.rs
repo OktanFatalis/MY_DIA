@@ -61,5 +61,5 @@ pub async fn save(State(app): State<Arc<App>>, Json(s): Json<Save>) -> ApiResult
 pub async fn token(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap) -> ApiResult<Json<Value>> {
     if !auth::is_local(peer, &headers) { return Err(forbidden("токен виден только на самой ноде")); }
     let secrets: Secrets = config::read_json(&app.data.join("secrets.json"));
-    Ok(Json(json!({ "token": secrets.token, "peer_url": secrets.peer_url })))
+    Ok(Json(json!({ "token": secrets.token, "peer": crate::mesh::primary(&app).map(|p| p.1) })))
 }

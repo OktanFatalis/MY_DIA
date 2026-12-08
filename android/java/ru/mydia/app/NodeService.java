@@ -160,6 +160,14 @@ public class NodeService extends Service {
         }
     }
 
+    /** Журналы — в папке приложения на общей памяти: их видно по USB (adb), без отладочной сборки. Больше 5 МБ — в .old. */
+    private File logFile(String name) {
+        File dir = getExternalFilesDir(null);
+        File file = new File(dir != null ? dir : getFilesDir(), name);
+        if (file.length() > 5_000_000) file.renameTo(new File(file.getPath() + ".old"));
+        return file;
+    }
+
     private Process launch(String library, File dir, String log, List<String> args) throws IOException {
         String lib = getApplicationInfo().nativeLibraryDir;
         File binary = new File(lib, library);
@@ -168,7 +176,7 @@ public class NodeService extends Service {
         command.add(binary.getAbsolutePath());
         command.addAll(args);
         ProcessBuilder builder = new ProcessBuilder(command).directory(dir).redirectErrorStream(true)
-            .redirectOutput(new File(getFilesDir(), log));
+            .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile(log)));
         builder.environment().put("MYDIA_DATA", new File(getFilesDir(), "data").getAbsolutePath());
         // Отсюда нода берёт программу распознавания речи и её модель.
         builder.environment().put("MYDIA_LIB", lib);

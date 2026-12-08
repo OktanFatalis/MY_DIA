@@ -1,5 +1,5 @@
 //! Выбор модели: свои, модели другой ноды (телефон → ноутбук) и запуск локальных серверов по требованию.
-use crate::{config::{self, Config, Provider, Secrets, Service}, llm, util::{bad, ApiError, ApiResult}, App};
+use crate::{config::{self, Config, Provider, Secrets, Service}, llm, mesh, swarm, util::{bad, ApiError, ApiResult}, App};
 use axum::{body::Body, extract::State, http::{header, StatusCode}, response::{IntoResponse, Response}, Json};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
@@ -42,29 +42,35 @@ pub async fn ensure(app: &App, cfg: &Config, provider: &Provider, sink: Option<&
 
 fn secrets(app: &App) -> Secrets { config::read_json(&app.data.join("secrets.json")) }
 
-fn peer_provider(peer: &str, id: &str, name: &str, cloud: bool) -> Provider {
-    Provider { id: format!("peer:{id}"), name: format!("↗ {name}"), kind: "peer".into(), url: format!("{peer}/api/llm"),
+/// Модель другой ноды роя: id вида "peer:модель@нода" (без @ — основная нода).
+fn peer_provider(base: &str, node: &str, id: &str, name: &str, cloud: bool) -> Provider {
+    let full = if node.is_empty() { format!("peer:{id}") } else { format!("peer:{id}@{node}") };
+    Provider { id: full, name: format!("↗ {name}"), kind: "peer".into(), url: format!("{base}/api/llm"),
         model: id.into(), cloud, service: String::new(), models: Vec::new(), efforts: Vec::new(), effort: String::new(), choice: String::new() }
 }
 
 fn strings(v: &Value) -> Vec<String> { serde_json::from_value(v.clone()).unwrap_or_default() }
 
-/// Модели этой ноды и той, с которой она сопряжена.
+/// Модели этой ноды и всех нод роя, до которых сейчас есть путь.
 pub async fn all(app: &App, cfg: &Config) -> (Vec<Provider>, bool) {
     let mut list = cfg.providers.clone();
-    let s = secrets(app);
-    if s.peer_url.is_empty() { return (list, true); }
-    let url = s.peer_url.trim_end_matches('/');
-    let remote: Option<Vec<Value>> = async {
-        app.http.get(format!("{url}/api/llm/models")).bearer_auth(&s.peer_token).timeout(Duration::from_millis(2500))
-            .send().await.ok()?.error_for_status().ok()?.json().await.ok()
-    }.await;
-    let online = remote.is_some();
-    for m in remote.unwrap_or_default() {
-        if let (Some(id), Some(name)) = (m["id"].as_str(), m["name"].as_str()) {
-            let mut p = peer_provider(url, id, name, m["cloud"] == true);
-            (p.models, p.efforts) = (strings(&m["models"]), strings(&m["efforts"]));
-            list.push(p);
+    let Some(s) = swarm::load(app) else { return (list, true) };
+    let nodes = mesh::reachable(app);
+    let token = s.token();
+    let token = &token;
+    let asks = nodes.iter().map(|(_, _, url)| async move {
+        let res = app.http.get(format!("{url}/api/llm/models")).bearer_auth(&token).timeout(Duration::from_millis(2500)).send().await.ok()?;
+        res.error_for_status().ok()?.json::<Vec<Value>>().await.ok()
+    });
+    let answers = futures_util::future::join_all(asks).await;
+    let online = answers.iter().any(Option::is_some) || mesh::live(app).nodes.is_empty();
+    for ((node, node_name, url), remote) in nodes.iter().zip(answers) {
+        for m in remote.unwrap_or_default() {
+            if let (Some(id), Some(name)) = (m["id"].as_str(), m["name"].as_str()) {
+                let mut p = peer_provider(url, node, id, &format!("{name} · {node_name}"), m["cloud"] == true);
+                (p.models, p.efforts) = (strings(&m["models"]), strings(&m["efforts"]));
+                list.push(p);
+            }
         }
     }
     (list, online)
@@ -74,8 +80,11 @@ pub async fn all(app: &App, cfg: &Config) -> (Vec<Provider>, bool) {
 pub fn resolve(app: &App, cfg: &Config, id: &str) -> ApiResult<(Provider, Option<String>)> {
     let s = secrets(app);
     if let Some(remote) = id.strip_prefix("peer:") {
-        if s.peer_url.is_empty() { return Err(bad("нет сопряжённой ноды")); }
-        return Ok((peer_provider(s.peer_url.trim_end_matches('/'), remote, remote, false), Some(s.peer_token)));
+        let swarm = swarm::load(app).ok_or_else(|| bad("эта нода не в рое"))?;
+        let (model, node) = remote.rsplit_once('@').map_or((remote, None), |(m, n)| (m, Some(n)));
+        let base = match node { Some(n) => mesh::base_url(app, n), None => mesh::primary(app).map(|p| p.2) }
+            .ok_or_else(|| ApiError(StatusCode::BAD_GATEWAY, "нода с этой моделью сейчас недоступна".into()))?;
+        return Ok((peer_provider(&base, node.unwrap_or(""), model, model, false), Some(swarm.token())));
     }
     let p = cfg.providers.iter().find(|p| p.id == id).ok_or_else(|| bad("нет такой модели"))?.clone();
     let key = s.keys.get(id).cloned();

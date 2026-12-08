@@ -45,7 +45,7 @@ function accessCard() {
 
 async function showSettings() {
   await loadStatus();
-  const cards = await Promise.all([syncStateCard(), syncCard(), speechCard(), localModelsCard(), indexCard(), basesCard(), enrichCard(), audioCard(), importCard(), phoneCard(), modelsCard(), servicesCard(), pluginsCard(), modeCard(), mapCardSettings(), accessCard()]);
+  const cards = await Promise.all([syncStateCard(), swarmCard(), speechCard(), localModelsCard(), indexCard(), basesCard(), enrichCard(), audioCard(), importCard(), phoneCard(), modelsCard(), servicesCard(), pluginsCard(), modeCard(), mapCardSettings(), accessCard()]);
   if (state.view !== 'settings') return;
   const scroll = $('settings-root').scrollTop;
   $('settings-root').replaceChildren(...cards.filter(Boolean));

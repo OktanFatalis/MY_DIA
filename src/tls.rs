@@ -3,17 +3,21 @@
 use crate::util::{write_atomic, ApiResult};
 use rustls::{client::danger::{HandshakeSignatureValid, ServerCertVerifier}, crypto::{aws_lc_rs, CryptoProvider}, pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime}, ClientConfig, DigitallySignedStruct, Error, ServerConfig, SignatureScheme};
 use sha2::{Digest, Sha256};
-use std::{path::Path, sync::{Arc, RwLock}};
+use std::{collections::HashSet, path::Path, sync::{Arc, RwLock}};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-/// Отпечаток сертификата, которому доверяет эта нода (сопряжённая сторона). Пусто — никому.
+/// Отпечатки сертификатов нод роя, которым доверяет эта нода. Пусто — никому.
 #[derive(Default, Clone)]
-pub struct Pin(Arc<RwLock<String>>);
+pub struct Pin(Arc<RwLock<HashSet<String>>>);
 
 impl Pin {
-    pub fn set(&self, fingerprint: &str) { *self.0.write().unwrap_or_else(|e| e.into_inner()) = fingerprint.to_ascii_lowercase(); }
-    fn get(&self) -> String { self.0.read().unwrap_or_else(|e| e.into_inner()).clone() }
+    #[cfg(test)]
+    pub fn set(&self, fingerprint: &str) { self.set_all([fingerprint.to_string()]); }
+    pub fn set_all(&self, fingerprints: impl IntoIterator<Item = String>) {
+        *self.0.write().unwrap_or_else(|e| e.into_inner()) = fingerprints.into_iter().filter(|f| f.len() == 64).map(|f| f.to_ascii_lowercase()).collect();
+    }
+    fn has(&self, fingerprint: &str) -> bool { self.0.read().unwrap_or_else(|e| e.into_inner()).contains(fingerprint) }
 }
 
 pub fn fingerprint(der: &[u8]) -> String { Sha256::digest(der).iter().map(|b| format!("{b:02x}")).collect() }
@@ -59,8 +63,7 @@ impl std::fmt::Debug for Pin {
 
 impl ServerCertVerifier for Verifier {
     fn verify_server_cert(&self, end: &CertificateDer<'_>, middle: &[CertificateDer<'_>], name: &ServerName<'_>, ocsp: &[u8], now: UnixTime) -> Result<rustls::client::danger::ServerCertVerified, Error> {
-        let pinned = self.pin.get();
-        if !pinned.is_empty() && middle.is_empty() && fingerprint(end.as_ref()) == pinned { return Ok(rustls::client::danger::ServerCertVerified::assertion()); }
+        if middle.is_empty() && self.pin.has(&fingerprint(end.as_ref())) { return Ok(rustls::client::danger::ServerCertVerified::assertion()); }
         self.roots.verify_server_cert(end, middle, name, ocsp, now)
     }
     fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer<'_>, s: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
@@ -81,6 +84,30 @@ pub fn client_config(pin: &Pin) -> ClientConfig {
         .dangerous().with_custom_certificate_verifier(Arc::new(Verifier { pin: pin.clone(), roots, provider })).with_no_client_auth()
 }
 
+/// Для первого знакомства с нодой: сертификат принимается любой, а своя ли это нода, проверяется
+/// доказательством знания ключа роя, привязанным к отпечатку сертификата (см. swarm::hello). Секретов по нему не шлют.
+#[derive(Debug)]
+struct AnyCert(Arc<CryptoProvider>);
+
+impl ServerCertVerifier for AnyCert {
+    fn verify_server_cert(&self, _: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<rustls::client::danger::ServerCertVerified, Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+    fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer<'_>, s: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+        rustls::crypto::verify_tls12_signature(m, c, s, &self.0.signature_verification_algorithms)
+    }
+    fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer<'_>, s: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+        rustls::crypto::verify_tls13_signature(m, c, s, &self.0.signature_verification_algorithms)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> { self.0.signature_verification_algorithms.supported_schemes() }
+}
+
+pub fn probe_config() -> ClientConfig {
+    let provider = provider();
+    ClientConfig::builder_with_provider(provider.clone()).with_protocol_versions(&[&rustls::version::TLS13]).expect("протоколы TLS")
+        .dangerous().with_custom_certificate_verifier(Arc::new(AnyCert(provider))).with_no_client_auth()
+}
+
 /// Принимает TLS-рукопожатия в отдельных задачах: медленный клиент не задерживает остальных.
 pub struct Listener { ready: tokio::sync::mpsc::Receiver<(tokio_rustls::server::TlsStream<tokio::net::TcpStream>, std::net::SocketAddr)>, local: std::net::SocketAddr }
 
@@ -90,13 +117,20 @@ impl Listener {
         let local = tcp.local_addr()?;
         let (send, ready) = tokio::sync::mpsc::channel(64);
         tokio::spawn(async move {
+            // Сервер порта остановлен (выход из роя) — закрываем порт, иначе новый не откроется.
             loop {
-                let Ok((stream, from)) = tcp.accept().await else { continue };
+                let accepted = tokio::select! { _ = send.closed() => break, r = tcp.accept() => r };
+                let Ok((stream, from)) = accepted else { continue };
                 let (acceptor, send) = (acceptor.clone(), send.clone());
                 tokio::spawn(async move {
-                    if let Ok(Ok(tls)) = tokio::time::timeout(std::time::Duration::from_secs(10), acceptor.accept(stream)).await { let _ = send.send((tls, from)).await; }
+                    match tokio::time::timeout(std::time::Duration::from_secs(10), acceptor.accept(stream)).await {
+                        Ok(Ok(tls)) => { let _ = send.send((tls, from)).await; }
+                        Ok(Err(e)) => crate::log::changed("tls", &from.ip().to_string(), &format!("рукопожатие с {from} не удалось: {e}")),
+                        Err(_) => crate::log::changed("tls", &from.ip().to_string(), &format!("рукопожатие с {from}: таймаут")),
+                    }
                 });
             }
+            crate::log!("tls", "порт роя {local} закрыт");
         });
         Ok(Listener { ready, local })
     }
@@ -158,6 +192,18 @@ mod tests {
         // Чужой или пустой отпечаток — отказ.
         assert!(connect(&"0".repeat(64)).await.is_err());
         assert!(connect("").await.is_err());
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[tokio::test]
+    async fn port_is_released_when_listener_is_dropped() {
+        let data = std::env::temp_dir().join(format!("mydia-tls-{}", crate::util::random_hex(6)));
+        std::fs::create_dir_all(&data).unwrap();
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        drop(Listener::new(tcp, &data).unwrap());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(TcpListener::bind(addr).await.is_ok(), "порт роя остался занят после выхода из роя");
         std::fs::remove_dir_all(data).unwrap();
     }
 }

@@ -1,5 +1,5 @@
 //! Автоматическая синхронизация: режим, интервал и разрешённая сеть.
-use crate::{config::{self, Config, Secrets, Settings}, sync, util::{bad, write_atomic, ApiResult}, vault, App};
+use crate::{config::{self, Config, Settings}, mesh, swarm, sync, util::{bad, write_atomic, ApiResult}, vault, App};
 use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,7 +14,8 @@ pub struct Plan {
 }
 
 pub fn plan(cfg: &Config, s: &Settings) -> Plan {
-    s.sync.unwrap_or(Plan { auto: cfg.sync_interval_mins > 0, every_mins: cfg.sync_interval_mins, wifi_only: true })
+    // По мобильной сети по умолчанию тоже: тяжёлые файлы всё равно ждут Wi-Fi (mesh.mobile_max_mb).
+    s.sync.unwrap_or(Plan { auto: cfg.sync_interval_mins > 0, every_mins: cfg.sync_interval_mins, wifi_only: false })
 }
 
 fn current(app: &App) -> Plan { plan(&config::load(), &config::read_json(&app.data.join("settings.json"))) }
@@ -25,13 +26,23 @@ pub fn network(app: &App) -> String {
     match text.trim() { v @ ("wifi" | "mobile" | "none") => v.to_string(), _ => "unknown".to_string() }
 }
 
+/// Предел размера файла сейчас: по мобильной сети тяжёлые файлы (аудио, видео, фото) ждут Wi-Fi.
+pub fn mobile_limit(app: &App) -> Option<u64> {
+    (network(app) == "mobile").then(|| config::load().mesh.mobile_max_mb.max(1) * 1024 * 1024)
+}
+
+/// Слишком тяжёлый для мобильной сети файл: такая ошибка не считается сбоем, файл просто ждёт Wi-Fi.
+pub fn too_big(size: u64, limit: u64) -> crate::util::ApiError {
+    crate::util::ApiError(axum::http::StatusCode::PAYLOAD_TOO_LARGE, format!("{} МБ — ждёт Wi-Fi (по мобильной сети до {} МБ)", size / 1048576, limit / 1048576))
+}
+
 /// Можно ли сейчас синхронизироваться в этой сети.
 pub fn allowed(plan: Plan, network: &str) -> bool { network != "none" && !(plan.wifi_only && network == "mobile") }
 
 pub async fn get(State(app): State<Arc<App>>) -> Json<Value> {
     let p = current(&app);
     let net = network(&app);
-    Json(json!({ "plan": p, "network": net, "allowed": allowed(p, &net) }))
+    Json(json!({ "plan": p, "network": net, "allowed": allowed(p, &net), "mobile_max_mb": config::load().mesh.mobile_max_mb }))
 }
 
 pub async fn save(State(app): State<Arc<App>>, Json(p): Json<Plan>) -> ApiResult<Json<Value>> {
@@ -66,12 +77,12 @@ pub async fn background(app: Arc<App>) {
         let p = current(&app);
         if !p.auto || !allowed(p, &network(&app)) { continue; }
         let Some(_open) = app.open_session().await else { continue };
-        if config::read_json::<Secrets>(&app.data.join("secrets.json")).peer_url.is_empty() { continue; }
+        if swarm::load(&app).is_none() || mesh::sync_targets(&app).is_empty() { continue; }
         let now = (p.every_mins == 0).then(|| fingerprint(&app));
         if !due(p, last.elapsed(), now != seen, failed, config::load().sync_realtime_secs) { continue; }
         failed = match sync::run(&app, false).await {
             Ok(_) => false,
-            Err(e) => { eprintln!("синхронизация: {}", e.1); true }
+            Err(e) => { crate::log!("sync", "автосинхронизация: {}", e.1); true }
         };
         last = Instant::now();
         seen = (p.every_mins == 0).then(|| fingerprint(&app));

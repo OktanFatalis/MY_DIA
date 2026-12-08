@@ -35,8 +35,12 @@ pub struct Config {
     pub lock_idle_mins: u64,
     pub sync_interval_mins: u64,
     pub sync_port: u16,
+    /// Адреса для ссылки и QR вручную (например в Docker или за VPN). Пусто — определяются автоматически.
+    pub sync_public_urls: Vec<String>,
     /// «В реальном времени»: как часто проверять изменения другой ноды, секунды.
     pub sync_realtime_secs: u64,
+    /// Рой нод: поиск в сети, замеры путей, пересылка.
+    pub mesh: MeshCfg,
     pub claude_bin: String,
     pub enrich_prompt: String,
     /// Сколько последних изображений диалога отправлять модели.
@@ -99,7 +103,7 @@ impl Default for Config {
             summary_prompt: "Сделай конспект диалога в Markdown.".into(), max_upload_mb: 512, backups_keep: 5,
             embeddings: Default::default(), transcribe: Default::default(), vault: Default::default(), map: Default::default(),
             providers: Vec::new(), services: Vec::new(), gocryptfs: "gocryptfs".into(), lock_idle_mins: 60,
-            sync_interval_mins: 0, sync_port: 8095, sync_realtime_secs: 60, claude_bin: "claude".into(), enrich_prompt: String::new(), history_images: 4, image_max_side: 1600, max_images: 4, file_chars: 40_000, local_models: Vec::new(),
+            sync_interval_mins: 0, sync_port: 8095, sync_public_urls: Vec::new(), sync_realtime_secs: 60, mesh: Default::default(), claude_bin: "claude".into(), enrich_prompt: String::new(), history_images: 4, image_max_side: 1600, max_images: 4, file_chars: 40_000, local_models: Vec::new(),
         }
     }
 }
@@ -131,6 +135,33 @@ pub struct Transcribe {
 }
 impl Default for Transcribe {
     fn default() -> Self { Transcribe { url: String::new(), command: Vec::new(), server: Vec::new(), service: "speech".into(), load_estimate_secs: 20.0 } }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(default)]
+pub struct MeshCfg {
+    /// UDP-порт, на котором ноды роя находят друг друга в локальной сети.
+    pub beacon_port: u16,
+    pub beacon_secs: u64,
+    /// Как часто перемерять пути до нод и обмениваться списками, секунды.
+    pub probe_secs: u64,
+    /// Сколько пересылок через другие ноды допускается.
+    pub max_hops: u32,
+    /// Сколько ждёт обратный канал от ноды за NAT, секунды.
+    pub tunnel_wait_secs: u64,
+    pub min_password: usize,
+    /// По мобильной сети файлы крупнее стольких МБ не передаются: ждут Wi-Fi.
+    pub mobile_max_mb: u64,
+    /// Добавлять ли к адресам роя найденные на своих сетевых картах (в Docker они бесполезны).
+    pub auto_addrs: bool,
+    /// Сколько последних строк журнала держать в памяти.
+    pub log_lines: usize,
+}
+impl Default for MeshCfg {
+    fn default() -> Self {
+        MeshCfg { beacon_port: 8096, beacon_secs: 5, probe_secs: 30, max_hops: 6, tunnel_wait_secs: 25, min_password: 10,
+            mobile_max_mb: 50, auto_addrs: true, log_lines: 3000 }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -190,6 +221,8 @@ pub struct Settings {
     pub base_engines: BTreeMap<String, String>,
     /// Режим синхронизации, выбранный в интерфейсе.
     pub sync: Option<crate::auto_sync::Plan>,
+    /// Нода роя, чьи модели и базы предлагаются первыми. Нет — ближайшая.
+    pub mesh_primary: Option<String>,
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
@@ -198,9 +231,7 @@ pub struct Override { pub url: Option<String>, pub model: Option<String> }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Secrets { pub token: String, pub keys: BTreeMap<String, String>, pub peer_url: String, pub peer_token: String, pub sync_token: String, pub sharing: bool,
-    /// Отпечаток сертификата сопряжённой ноды (SHA-256, hex).
-    pub peer_fp: String,
+pub struct Secrets { pub token: String, pub keys: BTreeMap<String, String>,
     /// Хеш Argon2id пароля входа (когда диск шифровать нечем).
     pub lock_hash: String }
 

@@ -1,20 +1,7 @@
-// Сопряжение нод: показать или отсканировать QR, ссылка и синхронизация.
+// Синхронизация с нодами роя и сканер QR для подключения (сам рой — в swarm.js).
 function reportText(r) {
-  return 'Отправлено ' + r.pushed + ' · получено ' + r.pulled + ' · удалено ' + r.deleted
-    + (r.conflicts.length ? ' · конфликты: ' + r.conflicts.join(', ') : '') + (r.errors.length ? ' · ошибки: ' + r.errors.slice(0, 3).join('; ') : '');
-}
-
-async function connectPeer(link) {
-  const out = $('sync-report');
-  if (out) out.textContent = 'Подключаюсь…';
-  try {
-    const res = await api('/api/pair', { json: { action: 'connect', link } });
-    await showSettings();
-    $('sync-report').textContent = reportText(res.report);
-  } catch (e) {
-    if (out) out.textContent = e.message;
-    throw e;
-  }
+  return (r.nodes?.length ? 'Ноды: ' + r.nodes.join(', ') + ' · ' : '') + 'Отправлено ' + r.pushed + ' · получено ' + r.pulled + ' · удалено ' + r.deleted
+    + (r.deferred?.length ? ' · отложено до Wi-Fi: ' + r.deferred.length : '') + (r.conflicts.length ? ' · конфликты: ' + r.conflicts.join(', ') : '') + (r.errors.length ? ' · ошибки: ' + r.errors.slice(0, 3).join('; ') : '');
 }
 
 async function runSync(force = false, mobile = false) {
@@ -86,23 +73,3 @@ async function scanQr() {
   }
 }
 
-async function syncCard() {
-  const s = await api('/api/pair');
-  const paste = el('input', { class: 'input grow', id: 'pair-link', placeholder: 'Вставить ссылку mydia://…', autocomplete: 'off' });
-  const shared = !s.sharing ? null : el('div', { id: 'pair-share' },
-    s.link ? [el('img', { class: 'qr', id: 'pair-qr', alt: 'QR для подключения', src: '/api/pair/qr?t=' + Date.now() }),
-      el('div', { class: 'link-text', id: 'pair-text' }, s.link),
-      el('div', { class: 'row' }, textButton('copy', 'Копировать ссылку', async () => { await navigator.clipboard.writeText(s.link); toast('Скопировано'); }, { id: 'pair-copy' }),
-        textButton('close', 'Выключить доступ', async () => { await api('/api/pair', { json: { action: 'stop' } }); await showSettings(); }, { id: 'pair-stop', class: 'btn danger' }))]
-      : el('div', { class: 'warn' }, 'Нет подключения к сети'),
-    el('div', { class: 'hint' }, 'Только домашняя сеть или VPN: канал без шифрования.'));
-  return section('sync-card', 'sync', 'Синхронизация',
-    el('div', { class: 'row' },
-      textButton('qr', 'Показать QR', async () => { await api('/api/pair', { json: { action: 'share' } }); await showSettings(); }, { id: 'pair-show', class: 'btn-primary' }),
-      textButton('scan', 'Сканировать QR', scanQr, { id: 'pair-scan' })),
-    el('div', { class: 'row' }, paste, textButton('link', 'Подключить', () => connectPeer(paste.value), { id: 'pair-connect' })),
-    shared,
-    s.peer ? el('div', { class: 'row' }, el('span', { class: 'grow' }, 'Подключено: ' + s.peer), textButton('sync', 'Синхронизировать', () => runSync(), { id: 'sync-button', class: 'btn-primary' }),
-      iconButton('trash', 'Отключить', async () => { await api('/api/pair', { json: { action: 'forget' } }); await showSettings(); })) : null,
-    el('p', { class: 'hint', id: 'sync-report' }));
-}

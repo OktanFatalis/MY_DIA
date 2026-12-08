@@ -12,7 +12,9 @@
 - Интерфейс: чаты — `chat-list.js`, `chat-groups.js`; выделенный текст — `selection.js`, `text-tools.js`; `board-link.js` — связи холста; `press.js` — отклик нажатий.
 - `src/transcripts.rs` — расшифровки записей (поиск, правка); `webm.rs` — WebM→Ogg; `local_models.rs` — скачивание и удаление моделей; `whisper/` — сервер Whisper.
 - Интерфейс: окна — `dialogs.js` (не `prompt/confirm`); буфер — `clipboard.js`, выделение — `selection.js`; `transcript.js`, `models-ui.js`, `tour.js`, `calendar-swipe.js`.
-- `src/tls.rs` — TLS между нодами (постквантовый обмен ключами, отпечаток из QR); `gate.rs` — вход по паролю.
+- `src/tls.rs` — TLS между нодами (постквантовый обмен ключами); `gate.rs` — вход по паролю.
+- `src/log.rs` — журнал ноды (`crate::log!`, `log::changed` — только при изменении). Читать: `/api/logs`, с другой ноды роя — `/api/mesh/log`; телефон — `/sdcard/Android/data/ru.mydia.app/files/node.log` (adb).
+- Рой нод: `swarm.rs` — ключ из пароля хранилища, знакомство; `mesh.rs` — карта роя и кратчайшие пути; `mesh_net.rs` — свои адреса, маяки в локальной сети, замеры; `relay.rs` — пересылка через ноды; `tunnel.rs` — обратный канал для нод за NAT; `swarm_api.rs` — создать/подключиться/выйти; `pair.rs` — порт роя и QR. Интерфейс — `swarm.js`.
 - Интерфейс: `mode-ui.js` — режим хранения; `tour.js` — обучение с подсветкой; `pdf-view.js` — PDF (pdf.js в `static/vendor/pdfjs`); сейф — `vault.js`, `vaults.js`, `vault-docs.js`.
 - `src/geo.rs` — тайлы карты, поиск места, запись маршрута. Интерфейс: `map-core.js` (карта на canvas), `map-layers.js`, `map-input.js`, `map-ui.js` (карточки и окно), `map-pick.js` (выбор места), `geo.js` (координаты), `geo-track.js` (запись маршрута); Android — `TrackService.java`.
 - `src/docs.rs` — текст из PDF/DOCX; `context.rs` — что добавить к вопросу; `peer.rs` — базы другой ноды.

@@ -154,8 +154,8 @@ pub async fn action(State(app): State<Arc<App>>, Json(r): Json<Request>) -> ApiR
                 mount(&app.data, &r.password).await?;
                 app.open_data()?;
                 app.touch();
-                if crate::config::read_json::<config::Secrets>(&app.data.join("secrets.json")).sharing {
-                    if let Err(e) = crate::pair::listen(&app).await { eprintln!("{}", e.1); }
+                if crate::swarm::load(&app).is_some() {
+                    if let Err(e) = crate::pair::listen(&app).await { crate::log!("swarm", "{}", e.1); }
                 }
             }
         }

@@ -1,14 +1,14 @@
-//! Базы другой ноды из чата: список, поиск и чтение без полной синхронизации.
-use crate::{config::{self, Secrets}, search::{self, Hit}, util::{bad, ApiError, ApiResult}, vault, App};
+//! Базы другой ноды роя (основной) из чата: список, поиск и чтение без полной синхронизации.
+use crate::{mesh, search::{self, Hit}, swarm, util::{bad, ApiError, ApiResult}, vault, App};
 use axum::{extract::{Query, State}, http::StatusCode, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
 fn request(app: &App, method: reqwest::Method, route: &str, wait: u64) -> Result<reqwest::RequestBuilder, String> {
-    let s: Secrets = config::read_json(&app.data.join("secrets.json"));
-    if s.peer_url.is_empty() { return Err("другая нода не подключена".into()); }
-    Ok(app.http.request(method, format!("{}{route}", s.peer_url.trim_end_matches('/'))).bearer_auth(s.peer_token).timeout(Duration::from_secs(wait)))
+    let s = swarm::load(app).ok_or("эта нода не в рое")?;
+    let (_, _, base) = mesh::primary(app).ok_or("нет связи ни с одной нодой роя")?;
+    Ok(app.http.request(method, format!("{base}{route}")).bearer_auth(s.token()).header("x-mydia", "1").timeout(Duration::from_secs(wait)))
 }
 
 async fn send(builder: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {

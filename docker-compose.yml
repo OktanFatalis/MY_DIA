@@ -1,11 +1,20 @@
-# Нода в Docker. Порт открыт только на самом хосте; для доступа по VPN замените 127.0.0.1 на адрес WireGuard.
+# Нода в Docker. Интерфейс открыт только на самом хосте; для доступа по VPN замените 127.0.0.1 на адрес WireGuard.
 # Внутри контейнера всегда нужен токен: docker compose exec mydia cat /data/secrets.json
+# Порт роя 8095 открыт наружу: на нём только синхронизация и запросы нод роя (TLS, ключ из пароля хранилища).
+# В config.toml задайте внешний адрес сервера: sync_public_urls = ["https://my.server.org:8095"]
 services:
   mydia:
     build: .
     restart: unless-stopped
     ports:
       - "127.0.0.1:8090:8090"
+      - "8095:8095"
+    environment:
+      MYDIA_NAME: "server"
+      # Пароль хранилища: при первом запуске сервер создаст хранилище с ним
+      # или, если задан MYDIA_SWARM_JOIN, подключится к уже существующей ноде.
+      # MYDIA_SWARM_PASSWORD: "пароль-хранилища"
+      # MYDIA_SWARM_JOIN: "10.99.99.2:8095"
     volumes:
       - mydia-data:/data
       - ./config.toml:/app/config.toml:ro

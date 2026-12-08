@@ -13,5 +13,5 @@ COPY config.toml ./
 RUN useradd --uid 1000 --create-home mydia && mkdir /data && chown mydia /data
 USER mydia
 ENV MYDIA_DATA=/data MYDIA_BIND=0.0.0.0
-EXPOSE 8090
+EXPOSE 8090 8095
 CMD ["mydia"]

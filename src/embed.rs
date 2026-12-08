@@ -1,6 +1,6 @@
 //! Кто считает векторы базы: эта нода или сопряжённая (например, ноутбук для телефона).
 //! Ключ модели в индексе: имя своей модели или "peer:имя" для модели другой ноды.
-use crate::{config::{self, Secrets, Settings}, llm, models, util::{bad, write_atomic, ApiError, ApiResult}, vault, App};
+use crate::{config::{self, Settings}, llm, mesh, models, swarm, util::{bad, write_atomic, ApiError, ApiResult}, vault, App};
 use axum::{extract::State, http::StatusCode, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -8,7 +8,6 @@ use std::{sync::Arc, time::Duration};
 
 pub const PEER: &str = "peer:";
 
-fn secrets(app: &App) -> Secrets { config::read_json(&app.data.join("secrets.json")) }
 fn settings(app: &App) -> Settings { config::read_json(&app.data.join("settings.json")) }
 
 /// Переносит выбор из настроек в индекс: по этой таблице запросы знают, чьи векторы нужны базе.
@@ -28,17 +27,30 @@ pub async fn vectors(app: &App, model: &str, texts: &[&str], query: bool) -> Res
         let refs: Vec<&str> = prefixed.iter().map(String::as_str).collect();
         return llm::embed(&app.http, &cfg, app.embed_key().as_deref(), &refs).await;
     }
-    let s = secrets(app);
-    if s.peer_url.is_empty() { return Err("нет сопряжённой ноды".into()); }
+    let s = swarm::load(app).ok_or("эта нода не в рое")?;
+    // Сначала основная нода, затем остальные по близости: векторы посчитает любая с той же моделью.
+    let mut nodes = mesh::reachable(app);
+    if let Some(first) = mesh::primary(app) { nodes.retain(|n| n.0 != first.0); nodes.insert(0, first); }
+    let mut problem = "нет связи с нодами роя".to_string();
+    for (_, name, url) in nodes {
+        match peer_vectors(app, &s.token(), &url, model, texts, query).await {
+            Ok(v) => return Ok(v),
+            Err(e) => problem = format!("{name}: {e}"),
+        }
+    }
+    Err(problem)
+}
+
+async fn peer_vectors(app: &App, token: &str, url: &str, model: &str, texts: &[&str], query: bool) -> Result<Vec<Vec<f32>>, String> {
     // Запрос поиска не должен долго ждать выключенный ноутбук.
     let wait = Duration::from_secs(if query { 8 } else { 600 });
-    let builder = app.http.post(format!("{}/api/llm/embeddings", s.peer_url.trim_end_matches('/'))).bearer_auth(&s.peer_token);
+    let builder = app.http.post(format!("{url}/api/llm/embeddings")).bearer_auth(token).header("x-mydia", "1");
     let res = builder.json(&json!({ "input": texts, "query": query })).timeout(wait).send().await
-        .map_err(|e| format!("другая нода недоступна: {}", e.without_url()))?;
+        .map_err(|e| format!("нода недоступна: {}", e.without_url()))?;
     if !res.status().is_success() { return Err(format!("другая нода ответила {}", res.status())); }
     let body: Value = res.json().await.map_err(|e| e.without_url().to_string())?;
     if format!("{PEER}{}", body["model"].as_str().unwrap_or("")) != model {
-        return Err("на другой ноде сменилась модель эмбеддингов — выберите её для базы заново".into());
+        return Err("на ноде другая модель эмбеддингов — выберите модель для базы заново".into());
     }
     let out: Vec<Vec<f32>> = serde_json::from_value(body["data"].clone()).map_err(|_| "непонятный ответ другой ноды")?;
     if out.len() != texts.len() { return Err("число векторов не совпало".into()); }
@@ -46,9 +58,9 @@ pub async fn vectors(app: &App, model: &str, texts: &[&str], query: bool) -> Res
 }
 
 async fn peer_model(app: &App) -> Result<String, String> {
-    let s = secrets(app);
-    if s.peer_url.is_empty() { return Err("сначала подключите другую ноду в «Синхронизации»".into()); }
-    let res = app.http.get(format!("{}/api/llm/embeddings", s.peer_url.trim_end_matches('/'))).bearer_auth(&s.peer_token)
+    let s = swarm::load(app).ok_or("сначала создайте хранилище или подключитесь к рою в «Настройках»")?;
+    let (_, _, url) = mesh::primary(app).ok_or("нет связи ни с одной нодой роя")?;
+    let res = app.http.get(format!("{url}/api/llm/embeddings")).bearer_auth(s.token())
         .timeout(Duration::from_secs(5)).send().await.and_then(|r| r.error_for_status())
         .map_err(|e| format!("другая нода недоступна или старой версии: {}", e.without_url()))?;
     let body: Value = res.json().await.map_err(|e| e.without_url().to_string())?;

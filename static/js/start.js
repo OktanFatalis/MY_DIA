@@ -29,6 +29,7 @@ safe(async () => {
   showView(['#settings', '#vault'].includes(location.hash) ? location.hash.slice(1) : 'chat');
   pollIndex();
   initTracker();
+  await firstSwarm();
   await firstMode();
   await firstRun();
 })();
