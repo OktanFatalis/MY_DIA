@@ -1,6 +1,10 @@
 # MY_DIA
 
-Личная база знаний: заметки в обычных `.md`, чат с локальной или облачной моделью, поиск, сейф под YubiKey.
+![MY_DIA — личная база знаний](docs/hero.jpg)
+
+Личная база знаний, которая живёт на ваших устройствах: заметки в обычных `.md`, чат с локальной или облачной моделью, голосовые заметки с расшифровкой, поиск по смыслу, холст, канбан, граф связей, календарь и карта с записью маршрутов. Данные можно зашифровать на диске, документы — убрать в сейф под YubiKey. Телефон, ноутбук и сервер объединяются в рой: синхронизируются напрямую, через VPN или интернет (постквантовый TLS), сами выбирая лучший путь.
+
+*Your personal knowledge base on your own devices: plain Markdown notes, local or cloud AI chat, voice notes with transcripts, semantic search, canvas, kanban, graph, calendar and GPS routes. Encryption at rest, a YubiKey vault, and a self-routing swarm of your phone, laptop and server (LAN, VPN or internet, post-quantum TLS).*
 
 ## Запуск
 

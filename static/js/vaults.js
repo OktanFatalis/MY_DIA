@@ -36,7 +36,7 @@ function paintVaults({ vaults, removed }) {
       button('vault-restore-' + v.id, 'Вернуть', () => act(v.id, 'restore')),
       button('vault-purge-' + v.id, 'Стереть навсегда', async () => {
         if (await confirmName('Стереть сейф навсегда?', v.name, 'Документы в нём вернуть будет нельзя (останутся только в прежних бэкапах).', 'Стереть')) await act(v.id, 'purge');
-      }, 'btn danger')))) : null);
+      }, 'btn danger')))) : '');
 }
 
 async function createVault() {
