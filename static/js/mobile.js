@@ -18,6 +18,8 @@ async function leaveToList() {
 
 /** Один шаг «назад»: сначала закрывается то, что поверх. false — мы уже в начале. */
 function goBack() {
+  if ($('lightbox')) { closeLightbox(); return true; }
+  if (document.body.classList.contains('msg-picking')) { stopPick(); return true; }
   const dialog = [...document.querySelectorAll('dialog[open]')].pop();
   if (dialog) { if (dialog.id === 'login-dialog') return false; dialog.close(); return true; }
   if (!$('record-bar').hidden) { $('record-cancel').click(); return true; }
@@ -29,6 +31,9 @@ function goBack() {
   if (stopPicking()) return true;
   if (document.body.classList.contains('drawer')) { document.body.classList.remove('drawer'); return true; }
   if (state.view === 'chat' && $('composer').classList.contains('expanded')) { setExpanded(false); return true; }
+  if (state.view === 'chat' && stopChatFind()) return true;
+  // Телефон: из открытого чата — к списку чатов на весь экран, как в Telegram.
+  if (state.view === 'chat' && narrow() && !chat.home && !chat.busy) { showChatsHome(); return true; }
   if (state.view === 'boards' || (state.view === 'files' && (files.path || !$('graph').hidden))) { safe(leaveToList)(); return true; }
   if (state.view === 'files' && clearNoteSearch()) return true;
   if (state.view === 'vault') {
@@ -42,7 +47,24 @@ function goBack() {
   return false;
 }
 
+const narrow = () => innerWidth <= 760;
+
+/** Список чатов на весь экран (телефон). */
+function showChatsHome() {
+  stopChatFind();
+  chat.home = true;
+  document.body.classList.add('chats-home');
+  document.body.classList.remove('drawer');
+  renderChats();
+}
+
 function initMobile() {
+  // Телефон: кнопка слева в шапке чата — «назад» к списку, а не выезжающая панель.
+  const menu = document.querySelector('#view-chat .menu-button');
+  menu.addEventListener('click', (e) => { if (narrow() && state.view === 'chat') { e.stopImmediatePropagation(); showChatsHome(); } }, true);
+  setIcon(menu, narrow() ? 'left' : 'menu');
+  // Новый чат с телефона — круглая кнопка в списке, как карандаш в Telegram.
+  $('side-chat').append(iconButton('edit', 'Новый чат', () => newChatMenu($('chats-fab')), { id: 'chats-fab', class: 'icon-button primary' }));
   $('vault-button').addEventListener('click', () => showView('vault'));
   $('vault-back').addEventListener('click', () => goBack());
   // Повторное нажатие на «Заметки» закрывает открытую заметку и показывает список.

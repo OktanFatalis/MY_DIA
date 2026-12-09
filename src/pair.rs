@@ -64,6 +64,7 @@ fn share_router(app: &Arc<App>) -> Router {
         .route("/api/mesh/hello", get(swarm_api::hello))
         .route("/api/mesh/ping", get(swarm_api::ping))
         .route("/api/mesh/log", get(crate::log::get))
+        .route("/api/sync/scopes", get(crate::sync_scope::scopes))
         .route("/api/mesh/peers", post(swarm_api::peers))
         .route("/api/mesh/tunnel", get(tunnel::poll))
         .route("/api/mesh/tunnel/{id}", post(tunnel::answer))

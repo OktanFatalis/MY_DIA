@@ -17,7 +17,7 @@ pub struct PathQ { pub path: String }
 
 pub async fn tree(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<vault::Entry>>> {
     let root = app.vault();
-    Ok(Json(tokio::task::spawn_blocking(move || vault::list(&root)).await?))
+    Ok(Json(tokio::task::spawn_blocking(move || vault::list(&root).into_iter().filter(|e| !e.path.ends_with(crate::images::PREVIEW)).collect::<Vec<_>>()).await?))
 }
 
 pub async fn read(State(app): State<Arc<App>>, Query(q): Query<PathQ>) -> ApiResult<Json<Value>> {
@@ -79,6 +79,8 @@ pub async fn remove(State(app): State<Arc<App>>, Query(q): Query<PathQ>) -> ApiR
 fn mime(path: &str) -> Option<&'static str> {
     let ext = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     Some(match ext.as_str() {
+        "webm" if path.ends_with(".vid.webm") => "video/webm",
+        "mov" => "video/quicktime", "m4v" => "video/mp4", "3gp" => "video/3gpp", "mkv" => "video/x-matroska", "aac" => "audio/aac", "opus" => "audio/ogg",
         "pdf" => "application/pdf", "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "gif" => "image/gif", "webp" => "image/webp",
         "avif" => "image/avif", "geojson" => "application/geo+json", "webm" => "audio/webm", "ogg" => "audio/ogg", "mp3" => "audio/mpeg",
         "m4a" => "audio/mp4", "wav" => "audio/wav", "mp4" => "video/mp4", "flac" => "audio/flac",

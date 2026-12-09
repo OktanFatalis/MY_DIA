@@ -53,6 +53,8 @@ public class MainActivity extends Activity {
 
     boolean locationGranted() { return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED; }
 
+    void askGallery() { requestPermissions(Gallery.permissions(), 7); }
+
     void askLocation() { requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 5); }
 
     void service(String action) { startForegroundService(new Intent(this, NodeService.class).putExtra("action", action)); }
@@ -163,6 +165,8 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        // Галерея: странице сообщаем, что доступ дали (или нет) — она перерисует снимки.
+        if (code == 7 && web != null) web.evaluateJavascript("window.onGalleryAccess && onGalleryAccess(" + Gallery.allowed(this) + ")", null);
         if (code == 5 && locating != null) {
             locating.invoke(locatingOrigin, locationGranted(), false);
             locating = null;

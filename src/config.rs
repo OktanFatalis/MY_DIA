@@ -48,6 +48,15 @@ pub struct Config {
     /// Изображения из чата уменьшаются до этой стороны в пикселях.
     pub image_max_side: u32,
     pub max_images: usize,
+    /// В чате-папке: сколько вложений в одном сообщении и самый большой файл (МБ).
+    pub chat_max_files: usize,
+    pub chat_max_file_mb: u64,
+    /// Длинное сообщение (знаков) и длинная диктовка (слов) разворачивают поле ввода на весь экран.
+    pub expand_chars: usize,
+    pub expand_words: usize,
+    /// Сжатие видео при отправке: длинная сторона (пиксели) и битрейт (кбит/с).
+    pub video_side: u32,
+    pub video_kbps: u32,
     /// Сколько знаков приложенных файлов помещается в запрос.
     pub file_chars: usize,
     /// Модели на этом устройстве: распознавание речи на выбор и всё, что можно скачать или удалить.
@@ -103,7 +112,7 @@ impl Default for Config {
             summary_prompt: "Сделай конспект диалога в Markdown.".into(), max_upload_mb: 512, backups_keep: 5,
             embeddings: Default::default(), transcribe: Default::default(), vault: Default::default(), map: Default::default(),
             providers: Vec::new(), services: Vec::new(), gocryptfs: "gocryptfs".into(), lock_idle_mins: 60,
-            sync_interval_mins: 0, sync_port: 8095, sync_public_urls: Vec::new(), sync_realtime_secs: 60, mesh: Default::default(), claude_bin: "claude".into(), enrich_prompt: String::new(), history_images: 4, image_max_side: 1600, max_images: 4, file_chars: 40_000, local_models: Vec::new(),
+            sync_interval_mins: 0, sync_port: 8095, sync_public_urls: Vec::new(), sync_realtime_secs: 60, mesh: Default::default(), claude_bin: "claude".into(), enrich_prompt: String::new(), history_images: 4, image_max_side: 1600, max_images: 4, chat_max_files: 10, chat_max_file_mb: 200, expand_chars: 280, expand_words: 40, video_side: 720, video_kbps: 1200, file_chars: 40_000, local_models: Vec::new(),
         }
     }
 }

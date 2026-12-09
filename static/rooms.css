@@ -1,0 +1,70 @@
+/* Чаты как в мессенджере: строки с аватаром, пузыри записей, поиск по вложениям. */
+.chat-filter-row { padding: 0 10px 6px; }
+#chat-filter { width: 100%; border-radius: 18px; padding: 7px 14px; font-size: 14px; background: var(--hover); border-color: transparent; }
+#chat-list .chat-item { padding: 7px 10px; gap: 11px; }
+.chat-avatar { position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%; display: grid; place-content: center; color: #fff; font-weight: 600; font-size: 16px; letter-spacing: .5px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--avatar) 78%, #fff), var(--avatar)); }
+.chat-avatar.notes { border-radius: 14px; }
+.chat-avatar .icon { width: 20px; height: 20px; }
+.avatar-mark { position: absolute; right: -2px; bottom: -2px; width: 19px; height: 19px; border-radius: 50%; display: grid; place-content: center; background: var(--side); color: var(--accent); }
+.avatar-mark .icon { width: 12px; height: 12px; }
+.chat-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.chat-line .chat-name { flex: 1; font-weight: 600; }
+.chat-when { flex: none; color: var(--muted); font-size: 12px; }
+.chat-storage { flex: none; color: var(--muted); display: grid; }
+.chat-storage .icon { width: 13px; height: 13px; }
+.chat-preview { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-line .model-badge { flex: none; max-width: 40%; }
+#chat-list .chat-item.active { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+
+/* Меню «+» */
+.new-chat-row { display: flex; align-items: center; gap: 10px; padding: 9px 12px; text-align: left; }
+.new-chat-row .icon { width: 20px; height: 20px; color: var(--accent); }
+.new-chat-row .model-text { display: flex; flex-direction: column; }
+.new-chat-row small { color: var(--muted); }
+
+/* Шапка и записи */
+#chat-title { cursor: default; }
+body.notes-chat #chat-title { cursor: pointer; }
+.message-time { display: block; text-align: right; font-size: 11px; color: var(--muted); margin: -4px -4px 6px 0; }
+body.notes-chat .message.user { background: color-mix(in srgb, var(--accent) 14%, var(--side)); }
+body.notes-chat .message.user img { max-width: 100%; border-radius: 12px; }
+.message.flash { animation: flash 1.4s ease-out; }
+@keyframes flash { 0%, 30% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
+.room-empty p { max-width: 380px; margin: 6px auto 0; }
+
+/* Окна чата: вид и хранение */
+.segmented.room-choice { display: flex; width: 100%; margin: 0; }
+.segmented.room-choice button { flex: 1; width: auto; height: auto; display: flex; gap: 6px; align-items: center; justify-content: center; padding: 8px 6px; font-size: 13px; }
+.room-storage { display: flex; flex-direction: column; gap: 6px; }
+.room-nodes { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.room-nodes .base-label { display: flex; align-items: center; gap: 8px; }
+.room-nodes small { margin-left: auto; }
+.note-pick { max-height: 46vh; overflow-y: auto; margin-top: 8px; }
+#process-presets { justify-content: flex-start; margin-bottom: 8px; }
+
+/* Поиск в чате */
+#chat-search { width: min(560px, 96vw); }
+.media-panel { display: flex; flex-direction: column; gap: 10px; padding: 0 16px 16px; }
+.media-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
+.media-tabs .chip { flex: none; cursor: pointer; }
+.media-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; max-height: 58vh; overflow-y: auto; }
+.media-photo { padding: 0; border: 0; background: var(--hover); aspect-ratio: 1; overflow: hidden; border-radius: 6px; cursor: pointer; }
+.media-photo img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
+.media-photo:hover img { transform: scale(1.05); }
+.media-list { display: flex; flex-direction: column; gap: 2px; max-height: 58vh; overflow-y: auto; }
+.media-row { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-radius: 10px; background: none; border: 0; text-align: left; color: inherit; }
+.media-row:hover { background: var(--hover); }
+.media-icon { flex: none; width: 38px; height: 38px; border-radius: 10px; display: grid; place-content: center; background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+.media-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; background: none; border: 0; padding: 0; text-align: left; color: inherit; text-decoration: none; cursor: pointer; }
+.media-text strong, .media-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-text small { color: var(--muted); }
+.media-text audio { width: 100%; height: 32px; margin-top: 2px; }
+.media-go { flex: none; }
+.media-empty { text-align: center; padding: 24px 0; }
+
+/* Узкий экран: шапка не шире экрана — конспект есть в «Обработать ИИ», новый чат — в списке */
+#chat-badge { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+@media (max-width: 760px) {
+  body.room-chat #chat-badge, body.saved-chat #summarize-button, body.saved-chat #header-new-chat { display: none; }
+}

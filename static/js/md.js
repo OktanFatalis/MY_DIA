@@ -9,12 +9,18 @@ function embed(target, label, noteDir) {
   const place = geoTarget(path);
   if (place) return geoCard({ ...place, label: label && label !== target ? label : '' });
   const known = files.entries.filter((e) => !e.dir);
-  const found = known.find((e) => e.path === noteDir + '/' + path) || known.find((e) => e.path === path)
+  let found = known.find((e) => e.path === noteDir + '/' + path) || known.find((e) => e.path === path)
     || known.find((e) => e.path.endsWith('/' + path));
+  // Файл только что загружен и ещё не попал в дерево: чат-папка и заметки — значит он есть.
+  if (!found && /^(chats|notes)\/.+\.\w+$/.test(path)) found = { path };
   if (!found) return el('span', { class: 'hint' }, '[нет файла: ' + path + ']');
+  // Фото, отправленное без сжатия, — файлом с эскизом, как в Telegram.
+  if (label === 'оригинал' && /\.(png|jpe?g|gif|webp|avif|heic)$/i.test(found.path)) return originalCard(found);
   if (/\.(png|jpe?g|gif|webp|avif)$/i.test(found.path)) return el('img', { src: rawUrl(found.path), alt: label, loading: 'lazy' });
-  if (/\.(webm|ogg|mp3|m4a|wav|flac)$/i.test(found.path)) return createPlayer(found.path);
+  if (VIDEO_EXT.test(found.path)) return videoCard(found.path);
+  if (/\.(webm|ogg|mp3|m4a|wav|flac|aac|opus)$/i.test(found.path)) return createPlayer(found.path);
   if (/\.pdf$/i.test(found.path)) return pdfCard(found.path);
+  if (/\.canvas$/i.test(found.path)) return boardCard(found.path);
   if (/\.geojson$/i.test(found.path)) return trackCard(found.path);
   const name = !label || label === target ? nameOf(found.path) : label;
   return el('a', { class: 'file-chip', href: rawUrl(found.path), download: nameOf(found.path) }, icon('paperclip'), el('span', {}, name));

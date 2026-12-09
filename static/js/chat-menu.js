@@ -40,14 +40,8 @@ function setThinking(on) {
   toast(on ? 'Долгие рассуждения включены' : 'Быстрый ответ без рассуждений');
 }
 
-function openAddMenu() {
-  const choose = (name, label, id, run) => textButton(name, label, () => { $('attach-menu').close(); return run(); }, { id, class: 'btn menu-item' });
-  popover('attach-menu', $('attach-button'),
-    choose('image', 'Фото из галереи', 'attach-gallery', () => pickAttach('image/*')),
-    choose('camera', 'Сфотографировать', 'attach-camera', () => openCamera()),
-    choose('paperclip', 'Файл или PDF', 'attach-file', () => pickAttach('')),
-    choose('wave', 'Аудиозаметка', 'attach-audio', voiceNote));
-}
+/** «+» у поля ввода — меню, как в Telegram: недавние снимки и кнопки вложений (attach-sheet.js). */
+function openAddMenu() { openAttachSheet(); }
 
 /** Долгое нажатие на «отправить» открывает над ней микрофон: проведите вверх к нему — и диктуйте дальше. */
 function openMicBubble() {

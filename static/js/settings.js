@@ -45,11 +45,32 @@ function accessCard() {
 
 async function showSettings() {
   await loadStatus();
-  const cards = await Promise.all([syncStateCard(), swarmCard(), speechCard(), localModelsCard(), indexCard(), basesCard(), enrichCard(), audioCard(), importCard(), phoneCard(), modelsCard(), servicesCard(), pluginsCard(), modeCard(), mapCardSettings(), accessCard()]);
+  const cards = await Promise.all([syncStateCard(), swarmCard(), mediaPrefsCard(), speechCard(), localModelsCard(), indexCard(), basesCard(), enrichCard(), audioCard(), importCard(), phoneCard(), modelsCard(), servicesCard(), pluginsCard(), modeCard(), mapCardSettings(), accessCard()]);
   if (state.view !== 'settings') return;
   const scroll = $('settings-root').scrollTop;
-  $('settings-root').replaceChildren(...cards.filter(Boolean));
+  $('settings-root').replaceChildren(...cards.filter(Boolean).map(foldCard));
   $('settings-root').scrollTop = scroll;
+}
+
+/** Настройки аккордеоном: видно только название раздела, нажатие раскрывает его целиком. */
+const openCards = () => new Set(JSON.parse(localStorage.getItem('mydia-open-cards') || '[]'));
+function foldCard(card) {
+  const head = card.firstElementChild;
+  if (head?.tagName !== 'H2' || !card.id) return card;
+  card.classList.add('fold');
+  card.classList.toggle('open', openCards().has(card.id));
+  head.tabIndex = 0;
+  head.setAttribute('role', 'button');
+  head.append(el('span', { class: 'fold-arrow' }, icon('down')));
+  const toggle = () => {
+    const set = openCards();
+    card.classList.toggle('open');
+    if (card.classList.contains('open')) set.add(card.id); else set.delete(card.id);
+    localStorage.setItem('mydia-open-cards', JSON.stringify([...set]));
+  };
+  head.addEventListener('click', toggle);
+  head.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } });
+  return card;
 }
 
 views.settings = { show: showSettings };

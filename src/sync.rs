@@ -2,12 +2,12 @@
 //! Правки с обеих сторон не теряются: чужая версия сохраняется рядом как «конфликт».
 //! Сейф не синхронизируется. Нода синхронизируется с каждой нодой роя, до которой есть прямая связь;
 //! дальние получают правки по цепочке (у каждой пары своё прошлое состояние).
-use crate::{auto_sync, config, mesh, swarm, sync_state::{self, progress, Last, Progress}, util::{bad, conflict, stamp, write_atomic, ApiError, ApiResult}, vault, App};
+use crate::{auto_sync, config, mesh, swarm, sync_scope, sync_plan::{conflict_path, plan, Step}, sync_state::{self, progress, Last, Progress}, util::{bad, conflict, write_atomic, ApiError, ApiResult}, vault, App};
 use axum::{body::Bytes, extract::{Query, State}, http::StatusCode, Json};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::{BTreeMap, BTreeSet}, path::Path, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
 /// путь -> sha256
 pub type Manifest = BTreeMap<String, String>;
@@ -38,36 +38,17 @@ pub fn manifest(root: &Path) -> std::io::Result<Manifest> {
     Ok(out)
 }
 
-#[derive(Debug, PartialEq)]
-pub enum Step { Push, Pull, DeleteRemote, DeleteLocal, Conflict, Agree }
-
-pub fn plan(local: &Manifest, remote: &Manifest, base: &Manifest) -> Vec<(String, Step)> {
-    let all: BTreeSet<&String> = local.keys().chain(remote.keys()).chain(base.keys()).collect();
-    all.into_iter().map(|path| {
-        let (l, r, b) = (local.get(path), remote.get(path), base.get(path));
-        let step = if l == r { Step::Agree }
-            else if r == b { if l.is_some() { Step::Push } else { Step::DeleteRemote } }
-            else if l == b { if r.is_some() { Step::Pull } else { Step::DeleteLocal } }
-            // Изменено с обеих сторон: правка важнее удаления.
-            else if r.is_none() { Step::Push }
-            else if l.is_none() { Step::Pull }
-            else { Step::Conflict };
-        (path.clone(), step)
-    }).collect()
-}
-
-fn conflict_path(path: &str) -> String {
-    let (dir, name) = path.rsplit_once('/').unwrap_or(("notes", path));
-    let (stem, ext) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
-    let stem: String = stem.chars().take(60).collect();
-    format!("{dir}/{stem} (конфликт {}){ext}", stamp())
-}
-
 // --- сторона, к которой подключаются ---
 
-pub async fn get_manifest(State(app): State<Arc<App>>) -> ApiResult<Json<Manifest>> {
+#[derive(Deserialize)]
+pub struct Prefix { #[serde(default)] prefix: String }
+
+/// prefix — только файлы одного чата (для синхронизации чата с теми нодами, что его хранят).
+pub async fn get_manifest(State(app): State<Arc<App>>, Query(p): Query<Prefix>) -> ApiResult<Json<Manifest>> {
     let root = app.vault();
-    Ok(Json(tokio::task::spawn_blocking(move || manifest(&root)).await??))
+    let mut m = tokio::task::spawn_blocking(move || manifest(&root)).await??;
+    if !p.prefix.is_empty() { m.retain(|k, _| k.starts_with(&p.prefix)); }
+    Ok(Json(m))
 }
 
 #[derive(Deserialize)]
@@ -101,7 +82,7 @@ pub async fn delete_file(State(app): State<Arc<App>>, Query(t): Query<Target>) -
 
 // --- сторона, которая начинает ---
 
-pub(crate) struct Peer<'a> { pub(crate) app: &'a App, pub(crate) url: String, pub(crate) token: String }
+pub(crate) struct Peer<'a> { pub(crate) app: &'a App, pub(crate) url: String, pub(crate) token: String, pub(crate) node: String }
 
 impl Peer<'_> {
     pub(crate) fn request(&self, method: reqwest::Method, route: &str, query: &[(&str, &str)]) -> reqwest::RequestBuilder {
@@ -120,16 +101,16 @@ impl Peer<'_> {
         if let (Some(limit), Some(size)) = (auto_sync::mobile_limit(self.app), res.content_length()) {
             if size > limit { return Err(auto_sync::too_big(size, limit)); }
         }
-        Ok(res.bytes().await.map_err(|e| bad(e.without_url().to_string()))?.to_vec())
+        crate::transfers::download(&self.node, path, res).await.map_err(bad)
     }
 }
 
 #[derive(Default, serde::Serialize)]
 /// deferred — отложены до Wi-Fi: слишком тяжёлые для мобильной сети.
-pub struct Report { pushed: usize, pulled: usize, deleted: usize, conflicts: Vec<String>, errors: Vec<String>, nodes: Vec<String>, deferred: Vec<String> }
+pub struct Report { pub(crate) pushed: usize, pub(crate) pulled: usize, pub(crate) deleted: usize, conflicts: Vec<String>, pub(crate) errors: Vec<String>, nodes: Vec<String>, pub(crate) deferred: Vec<String> }
 
 impl Report {
-    fn add(&mut self, r: Report, name: &str) {
+    pub(crate) fn add(&mut self, r: Report, name: &str) {
         (self.pushed, self.pulled, self.deleted) = (self.pushed + r.pushed, self.pulled + r.pulled, self.deleted + r.deleted);
         self.conflicts.extend(r.conflicts);
         self.deferred.extend(r.deferred);
@@ -149,7 +130,7 @@ async fn apply(peer: &Peer<'_>, path: &str, step: &Step, local: &Manifest, remot
             let size = std::fs::metadata(&full)?.len();
             if let Some(limit) = auto_sync::mobile_limit(app).filter(|l| size > *l) { return Err(auto_sync::too_big(size, limit)); }
             let body = std::fs::read(&full)?;
-            peer.send(peer.request(reqwest::Method::PUT, "/api/sync/file", &[("path", path), ("expect", theirs)]).body(body)).await?;
+            peer.send(peer.request(reqwest::Method::PUT, "/api/sync/file", &[("path", path), ("expect", theirs)]).body(crate::transfers::upload_body(&peer.node, path, body))).await?;
             report.pushed += 1;
         }
         Step::DeleteRemote => {
@@ -160,18 +141,31 @@ async fn apply(peer: &Peer<'_>, path: &str, step: &Step, local: &Manifest, remot
             let body = peer.download(path).await?;
             if hash(&body) != theirs { return Err(conflict("файл на другой ноде изменился — повторите")); }
             let _lock = app.write_lock.lock().await;
-            if *step == Step::Pull {
+            // Настройки чата не двоятся конфликтом: верна более новая версия.
+            let newer = *step == Step::Conflict && crate::rooms::newer_settings(path, &body, &std::fs::read(&full).unwrap_or_default());
+            // Чат не двоится: сообщения обеих версий склеиваются по времени, результат уходит и туда.
+            if *step == Step::Conflict && crate::chat::is_chat_file(path) {
+                let merged = crate::chat::merge(&std::fs::read_to_string(&full).unwrap_or_default(), &String::from_utf8_lossy(&body));
+                write_atomic(&full, merged.as_bytes())?;
+                drop(_lock);
+                peer.send(peer.request(reqwest::Method::PUT, "/api/sync/file", &[("path", path), ("expect", theirs)]).body(merged)).await?;
+                report.pulled += 1;
+                return Ok(());
+            }
+            if *step == Step::Pull || newer {
                 check(&full, mine)?;
                 write_atomic(&full, &body)?;
                 report.pulled += 1;
             } else {
                 // Чужую версию кладём рядом, свою на следующем шаге отправляем.
+                // Свои настройки чата новее — просто отправляем их, без копии.
+                let settings = path.ends_with(&format!("/{}", crate::rooms::SETTINGS));
                 let copy = conflict_path(path);
-                write_atomic(&vault::resolve(&app.vault(), &copy)?, &body)?;
+                if !settings { write_atomic(&vault::resolve(&app.vault(), &copy)?, &body)?; }
                 drop(_lock);
                 let body = std::fs::read(&full)?;
                 peer.send(peer.request(reqwest::Method::PUT, "/api/sync/file", &[("path", path), ("expect", theirs)]).body(body)).await?;
-                report.conflicts.push(copy);
+                if !settings { report.conflicts.push(copy); }
             }
         }
         Step::DeleteLocal => {
@@ -187,8 +181,8 @@ async fn apply(peer: &Peer<'_>, path: &str, step: &Step, local: &Manifest, remot
 /// Прошлое состояние пары «эта нода — нода роя».
 pub(crate) fn state_file(app: &App, node: &str) -> std::path::PathBuf { app.data.join(format!("sync-node-{node}.json")) }
 
-pub(crate) async fn remote_manifest(peer: &Peer<'_>, wait: u64) -> ApiResult<Manifest> {
-    let request = peer.request(reqwest::Method::GET, "/api/sync/manifest", &[]).timeout(Duration::from_secs(wait));
+pub(crate) async fn remote_manifest(peer: &Peer<'_>, wait: u64, prefix: &str) -> ApiResult<Manifest> {
+    let request = peer.request(reqwest::Method::GET, "/api/sync/manifest", &[("prefix", prefix)]).timeout(Duration::from_secs(wait));
     peer.send(request).await?.json().await.map_err(|e| bad(e.without_url().to_string()))
 }
 
@@ -213,11 +207,12 @@ async fn exchange(app: &App, force: bool) -> ApiResult<Report> {
     let s = swarm::load(app).ok_or_else(|| bad("эта нода не в рое: создайте хранилище или подключитесь к ноде"))?;
     let targets = mesh::sync_targets(app);
     crate::log!("sync", "начало: сеть {}, ноды: {}", auto_sync::network(app), targets.iter().map(|t| format!("{} {}", t.1, t.2)).collect::<Vec<_>>().join(", "));
-    if targets.is_empty() { return Err(ApiError(StatusCode::BAD_GATEWAY, "нет прямой связи ни с одной нодой роя".into())); }
+    if targets.is_empty() && sync_scope::scoped_jobs(app, &s).is_empty() { return Err(ApiError(StatusCode::BAD_GATEWAY, "нет прямой связи ни с одной нодой роя".into())); }
     let (mut total, mut reached) = (Report::default(), 0);
     for (id, name, url) in targets {
-        let peer = Peer { app, url, token: s.token() };
-        let result = exchange_with(&peer, &id, force).await;
+        let peer = Peer { app, url, token: s.token(), node: id.clone() };
+        let skip = sync_scope::exclusions(&peer, &s).await;
+        let result = exchange_with(&peer, &id, force, Scope::General(skip)).await;
         match &result {
             Ok(r) => crate::log!("sync", "{name}: отправлено {}, получено {}, удалено {}, отложено {}, ошибок {}{}", r.pushed, r.pulled, r.deleted, r.deferred.len(), r.errors.len(),
                 r.errors.first().map(|e| format!(" (первая: {e})")).unwrap_or_default() + &r.deferred.first().map(|d| format!(" (отложен {d})")).unwrap_or_default()),
@@ -230,16 +225,29 @@ async fn exchange(app: &App, force: bool) -> ApiResult<Report> {
             Err(e) => total.errors.push(format!("{name}: {}", e.1)),
         }
     }
+    // Список отдельных чатов — после общей синхронизации: она могла убрать чаты, которые эта нода больше не хранит.
+    reached += sync_scope::run(app, &s, sync_scope::scoped_jobs(app, &s), force, &mut total).await;
     if reached == 0 { return Err(ApiError(StatusCode::BAD_GATEWAY, total.errors.join("; "))); }
     Ok(total)
 }
 
-async fn exchange_with(peer: &Peer<'_>, node: &str, force: bool) -> ApiResult<Report> {
+/// Что синхронизировать: всё, кроме чатов с особым хранением, — или только один такой чат.
+pub(crate) enum Scope { General(Vec<String>), Chat(String) }
+
+pub(crate) async fn exchange_with(peer: &Peer<'_>, node: &str, force: bool, scope: Scope) -> ApiResult<Report> {
     let app = peer.app;
-    let remote = remote_manifest(peer, 600).await?;
-    let local = manifest(&app.vault())?;
-    let state = state_file(app, node);
+    let (prefix, state) = match &scope { Scope::Chat(p) => (p.as_str(), sync_scope::state_file(app, node, p)), Scope::General(_) => ("", state_file(app, node)) };
+    let mut remote = remote_manifest(peer, 600, prefix).await?;
+    let mut local = manifest(&app.vault())?;
     let mut base: Manifest = config::read_json(&state);
+    match &scope {
+        Scope::General(skip) => for m in [&mut local, &mut remote, &mut base] { m.retain(|k, _| !skip.iter().any(|p| k.starts_with(p))); },
+        Scope::Chat(p) => {
+            for m in [&mut local, &mut remote, &mut base] { m.retain(|k, _| k.starts_with(p)); }
+            // Своих сообщений чата нет — значит, копии здесь нет: только получаем, ничего не удаляя у другой ноды.
+            if !local.contains_key(&format!("{p}{}", crate::rooms::MESSAGES)) { base.clear(); }
+        }
+    }
     let steps = plan(&local, &remote, &base);
     let deletions = steps.iter().filter(|s| matches!(s.1, Step::DeleteLocal | Step::DeleteRemote)).count();
     if !force && deletions > 20.max(base.len() / 2) {
@@ -277,24 +285,4 @@ pub async fn start(State(app): State<Arc<App>>, Json(s): Json<Start>) -> ApiResu
         return Err(conflict("сейчас мобильная сеть или связи нет, а синхронизация разрешена только по Wi-Fi"));
     }
     Ok(Json(run(&app, s.force).await?))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn m(items: &[(&str, &str)]) -> Manifest { items.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() }
-
-    #[test]
-    fn three_way_plan() {
-        let base = m(&[("same", "1"), ("mine", "1"), ("theirs", "1"), ("both", "1"), ("gone", "1"), ("lost", "1"), ("edited", "1")]);
-        let local = m(&[("same", "1"), ("mine", "2"), ("theirs", "1"), ("both", "2"), ("lost", "1"), ("new", "9")]);
-        let remote = m(&[("same", "1"), ("mine", "1"), ("theirs", "3"), ("both", "3"), ("gone", "1"), ("edited", "4")]);
-        let got: BTreeMap<_, _> = plan(&local, &remote, &base).into_iter().collect();
-        let want = [("same", Step::Agree), ("mine", Step::Push), ("theirs", Step::Pull), ("both", Step::Conflict),
-            ("gone", Step::DeleteRemote), ("lost", Step::DeleteLocal), ("edited", Step::Pull), ("new", Step::Push)];
-        for (k, v) in want { assert_eq!(got[k], v, "{k}"); }
-        // Без прошлого состояния ничего не удаляется.
-        assert!(plan(&local, &remote, &m(&[])).iter().all(|s| !matches!(s.1, Step::DeleteLocal | Step::DeleteRemote)));
-    }
 }

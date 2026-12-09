@@ -36,6 +36,10 @@ pub fn too_big(size: u64, limit: u64) -> crate::util::ApiError {
     crate::util::ApiError(axum::http::StatusCode::PAYLOAD_TOO_LARGE, format!("{} МБ — ждёт Wi-Fi (по мобильной сети до {} МБ)", size / 1048576, limit / 1048576))
 }
 
+/// Новое сообщение или файл: синхронизировать сразу, не дожидаясь интервала.
+static KICK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn kick() { KICK.store(true, std::sync::atomic::Ordering::Relaxed); }
+
 /// Можно ли сейчас синхронизироваться в этой сети.
 pub fn allowed(plan: Plan, network: &str) -> bool { network != "none" && !(plan.wifi_only && network == "mobile") }
 
@@ -79,7 +83,8 @@ pub async fn background(app: Arc<App>) {
         let Some(_open) = app.open_session().await else { continue };
         if swarm::load(&app).is_none() || mesh::sync_targets(&app).is_empty() { continue; }
         let now = (p.every_mins == 0).then(|| fingerprint(&app));
-        if !due(p, last.elapsed(), now != seen, failed, config::load().sync_realtime_secs) { continue; }
+        let kicked = KICK.swap(false, std::sync::atomic::Ordering::Relaxed);
+        if !kicked && !due(p, last.elapsed(), now != seen, failed, config::load().sync_realtime_secs) { continue; }
         failed = match sync::run(&app, false).await {
             Ok(_) => false,
             Err(e) => { crate::log!("sync", "автосинхронизация: {}", e.1); true }

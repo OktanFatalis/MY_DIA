@@ -23,6 +23,17 @@ final class Bridge {
         });
     }
 
+    /** Галерея телефона для меню «+» в чате. */
+    @JavascriptInterface public boolean galleryAllowed() { return Gallery.allowed(app); }
+    @JavascriptInterface public void askGallery() { app.runOnUiThread(app::askGallery); }
+    @JavascriptInterface public String galleryRecent(int limit) { return Gallery.recent(app, Math.max(1, Math.min(limit, 200))); }
+    @JavascriptInterface public String galleryPhoto(long id) { return Gallery.photo(app, id); }
+    @JavascriptInterface public String galleryAlbums() { return Gallery.albums(app); }
+    @JavascriptInterface public String galleryAlbum(String bucket, int limit) { return Gallery.recent(app, Math.max(1, Math.min(limit, 300)), bucket); }
+    /** Файл базы: системное «Поделиться» и копия в галерею (Pictures/MY_DIA). */
+    @JavascriptInterface public void shareFile(String rel) { app.runOnUiThread(() -> Shared.share(app, rel)); }
+    @JavascriptInterface public String saveFile(String rel) { return Shared.save(app, rel); }
+
     /** Буфер обмена: в WebView страница сама не может из него читать. */
     @JavascriptInterface public void copy(String text) {
         app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("MY_DIA", text));

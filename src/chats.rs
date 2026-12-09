@@ -1,5 +1,5 @@
 //! Список чатов с пометкой, на какой модели шёл разговор.
-use crate::{chat, config::{self, Config}, vault, App};
+use crate::{chat, config::{self, Config}, rooms, vault, App};
 use axum::{extract::State, Json};
 use serde::Serialize;
 use std::sync::Arc;
@@ -14,6 +14,16 @@ pub struct Info {
     pub model: String,
     /// local — на этой ноде, peer — на другой, cloud — в облаке; пусто — ответа ещё не было.
     pub place: &'static str,
+    /// Чат-папка: вид (ai/notes), название, хранение; у обычного чата-файла — ai, имя файла, all.
+    pub kind: String,
+    pub title: String,
+    pub storage: String,
+    /// Начало последнего сообщения и число сообщений — для списка, как в мессенджере.
+    pub preview: String,
+    pub count: usize,
+    /// Значок чата-папки: эмодзи или путь к фото.
+    pub icon: String,
+    pub photo: String,
 }
 
 /// По имени модели из подписи ответа определяет, где она работала.
@@ -27,17 +37,31 @@ pub fn place_of(cfg: &Config, model: &str) -> (String, &'static str) {
     (model.to_string(), side(model.starts_with("claude"), "peer"))
 }
 
+/// Строка списка, как в мессенджере: начало текста без разметки, а вместо вложений — «🖼 Фото», «🎵 Аудио» или «📎 Файл».
+fn preview(m: &chat::Message, index: usize) -> String {
+    let text: String = m.text.lines().filter(|l| !l.trim_start().starts_with("![[")).collect::<Vec<_>>().join(" ");
+    let clean = text.replace(['*', '_', '#', '`', '>'], "").split_whitespace().collect::<Vec<_>>().join(" ");
+    if !clean.is_empty() { return clean.chars().take(90).collect(); }
+    match rooms::media(index, m).first().map(|i| i.kind) { Some("photo") => "🖼 Фото".into(), Some("voice") => "🎵 Аудио".into(), Some(_) => "📎 Файл".into(), None => String::new() }
+}
+
 pub async fn list(State(app): State<Arc<App>>) -> Json<Vec<Info>> {
     let cfg = config::effective(&app.data);
     let root = app.vault();
     Json(tokio::task::spawn_blocking(move || {
         let mut out: Vec<Info> = vault::list(&root).into_iter()
-            .filter(|e| !e.dir && vault::base_of(&e.path) == "chats" && e.path.ends_with(".md"))
+            .filter(|e| !e.dir && vault::base_of(&e.path) == "chats" && e.path.ends_with(".md") && !e.path.contains("/files/"))
             .map(|e| {
                 let text = std::fs::read_to_string(root.join(&e.path)).unwrap_or_default();
-                let meta = chat::parse(&text).into_iter().rev().find(|m| m.role == "assistant").map(|m| m.meta).unwrap_or_default();
+                let messages = chat::parse(&text);
+                let meta = messages.iter().rev().find(|m| m.role == "assistant").map(|m| m.meta.clone()).unwrap_or_default();
                 let (model, place) = place_of(&cfg, meta.split(" · ").nth(1).unwrap_or(""));
-                Info { archived: e.path.starts_with(ARCHIVE), path: e.path, mtime: e.mtime, model, place }
+                let last = messages.last().map(|m| preview(m, messages.len() - 1));
+                let room = rooms::dir_of(&e.path).map(|d| rooms::read(&root, d));
+                Info { archived: e.path.starts_with(ARCHIVE), mtime: e.mtime, model, place, preview: last.unwrap_or_default(), count: messages.len(),
+                    kind: room.as_ref().map_or("ai".into(), |r| r.kind.clone()), title: room.as_ref().map_or(String::new(), |r| r.title.clone()),
+                    icon: room.as_ref().map_or(String::new(), |r| r.icon.clone()), photo: room.as_ref().map_or(String::new(), |r| r.photo.clone()),
+                    storage: room.map_or("all".into(), |r| r.storage), path: e.path }
             }).collect();
         out.sort_by_key(|i| std::cmp::Reverse(i.mtime));
         out

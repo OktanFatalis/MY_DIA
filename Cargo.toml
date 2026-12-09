@@ -12,7 +12,7 @@ serde_json = "1"
 toml = "0.8"
 tower-http = { version = "0.6", features = ["fs"] }
 rusqlite = { version = "0.32", features = ["bundled"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 getrandom = "0.2"
@@ -20,6 +20,10 @@ sha2 = "0.10"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rqrr = { version = "0.9", default-features = false }
 futures-util = "0.3"
+# Сжатие фото в AV1 (AVIF) на ноде: браузеры кодировать AVIF не умеют
+ravif = "0.11"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+rgb = "0.8"
 flacenc = { version = "0.4", default-features = false }
 base64 = "0.22"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }

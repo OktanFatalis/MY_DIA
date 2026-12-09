@@ -101,6 +101,8 @@ function closeFile() {
 }
 
 async function openFile(path, editing = false) {
+  // Чат-папка из дерева заметок открывается как чат.
+  if (isRoom(path)) { showView('chat'); return openChat(path); }
   if (path.endsWith('.canvas')) return openBoard(path);
   if (/\.pdf$/i.test(path)) return openPdfSheet(path);
   if (!isText(path)) { window.open(rawUrl(path), '_blank', 'noopener'); return; }

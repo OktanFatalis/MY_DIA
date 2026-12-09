@@ -83,7 +83,9 @@ pub async fn transcribe(State(app): State<Arc<App>>, body: Bytes) -> ApiResult<J
 
 #[derive(Deserialize)]
 pub struct Ext { ext: String, #[serde(default)] flac: bool, /// Только файл записи, без своей заметки: его вставят в открытую.
-    #[serde(default)] bare: bool }
+    #[serde(default)] bare: bool,
+    /// Папка для записи внутри чата (chats/<чат>/files): тогда сохраняется только файл записи.
+    #[serde(default)] dir: String }
 
 /// Сохраняет запись (при flac=true WAV сжимается без потерь) и заметку со ссылкой на неё.
 pub async fn upload(State(app): State<Arc<App>>, Query(q): Query<Ext>, body: Bytes) -> ApiResult<Json<Value>> {
@@ -100,12 +102,14 @@ pub async fn upload(State(app): State<Arc<App>>, Query(q): Query<Ext>, body: Byt
             None => (body.to_vec(), q.ext.clone()),
         }
     };
-    let dir = format!("notes/Аудио/{}", chrono::Local::now().format("%Y-%m"));
+    let in_chat = !q.dir.is_empty();
+    if in_chat { vault::resolve_writable(&app.vault(), &q.dir)?; if vault::base_of(&q.dir) != "chats" { return Err(bad("запись можно положить только в папку чата")); } }
+    let dir = if in_chat { q.dir.trim_end_matches('/').to_string() } else { format!("notes/Аудио/{}", chrono::Local::now().format("%Y-%m")) };
     let name = format!("Запись {}", stamp());
     let _lock = app.write_lock.lock().await;
     let (audio_rel, audio) = vault::free_path(&app.vault(), &dir, &name, &format!(".{ext}"))?;
     write_atomic(&audio, &data)?;
-    if q.bare { return Ok(Json(json!({ "path": "", "audio": audio_rel, "size": data.len() }))); }
+    if q.bare || in_chat { return Ok(Json(json!({ "path": "", "audio": audio_rel, "size": data.len() }))); }
     let (note_rel, note) = vault::free_path(&app.vault(), &dir, &name, ".md")?;
     let file = audio_rel.rsplit('/').next().unwrap_or_default();
     write_atomic(&note, format!("# {name}\n\nЗаписано: {}\n\n![[{file}]]\n", now_human()).as_bytes())?;

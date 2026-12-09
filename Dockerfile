@@ -1,5 +1,7 @@
 FROM rust:1-bookworm AS build
 WORKDIR /src
+# nasm — для быстрого кодирования AV1 (AVIF)
+RUN apt-get update && apt-get install -y --no-install-recommends nasm && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 RUN cargo build --release --locked

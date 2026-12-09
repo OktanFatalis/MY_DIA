@@ -1,0 +1,75 @@
+/* Лента чата в духе Telegram: пузыри во всю ширину, плашки дней, поиск, фото на весь экран; телефон — список и чат на весь экран. */
+.chat-avatar { width: var(--size, 46px); height: var(--size, 46px); font-size: calc(var(--size, 46px) * .36); }
+.chat-avatar.emoji { font-size: calc(var(--size, 46px) * .52); background: color-mix(in srgb, var(--avatar) 22%, var(--side)); }
+.chat-avatar.photo { background: var(--side); overflow: visible; }
+.chat-avatar.photo img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+.chat-avatar.notes { border-radius: 50%; }
+#chat-head-avatar { flex: none; cursor: pointer; display: grid; }
+#chat-head-avatar .avatar-mark { display: none; }
+#chat-title { cursor: pointer; }
+
+/* Лента во всю ширину; пузыри ограничены по ширине, как в мессенджере */
+#chat-messages { padding: 12px 16px; gap: 6px; }
+.message.user { max-width: min(78%, 620px); padding: 0 12px; border-radius: 16px 16px 4px 16px; background: color-mix(in srgb, var(--accent) 18%, var(--side)); }
+.message.assistant { align-self: flex-start; max-width: min(88%, 860px); padding: 2px 14px 4px; border-radius: 16px 16px 16px 4px; background: var(--side); }
+.message + .message.user, .message + .message.assistant { margin-top: 4px; }
+.message .markdown img { max-width: min(100%, 420px); max-height: 420px; border-radius: 12px; cursor: zoom-in; display: block; margin: 8px 0; }
+#composer { margin: 0 12px 10px; }
+#composer.expanded { margin: 0 12px 10px; }
+body.notes-chat #chat-settings { display: none; }
+
+/* Плашка дня: по центру, прилипает сверху при прокрутке */
+.date-chip { position: sticky; top: 6px; z-index: 2; align-self: center; margin: 8px 0 4px; }
+.date-chip button { border: 0; border-radius: 14px; padding: 4px 12px; font-size: 13px; font-weight: 600; color: var(--text); cursor: pointer;
+  background: color-mix(in srgb, var(--side) 80%, transparent); backdrop-filter: blur(6px); box-shadow: 0 1px 3px #0002; }
+
+/* Поиск в чате */
+#chat-find-bar { position: absolute; inset: 0; display: flex; align-items: center; gap: 4px; padding: 0 6px; background: var(--bg); z-index: 3; }
+#chat-find-input { flex: 1; min-width: 0; border: 0; background: var(--hover); border-radius: 20px; padding: 9px 14px; font-size: 16px; color: var(--text); outline: none; }
+#view-chat .view-header { position: relative; }
+body.chat-finding #composer { display: none; }
+#chat-find-nav { display: flex; align-items: center; gap: 4px; margin: 0 12px 10px; padding: 4px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+#chat-find-count { flex: 1; text-align: center; color: var(--muted); font-size: 14px; }
+#chat-find-list { position: absolute; left: 0; right: 0; top: 56px; max-height: 60%; overflow-y: auto; z-index: 4; box-shadow: 0 10px 30px #0005; }
+.find-row.checked { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+mark.find-mark { background: color-mix(in srgb, var(--accent) 45%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.message.hit-current { box-shadow: 0 0 0 2px var(--accent); }
+
+/* Фото на весь экран */
+#lightbox { position: fixed; inset: 0; z-index: 100; background: #000e; color: #fff; display: flex; flex-direction: column; animation: tg-in .15s ease-out; }
+.lightbox-top { display: flex; align-items: center; gap: 6px; padding: 8px 10px; z-index: 2; }
+.lightbox-top .icon-button, .lightbox-arrow { color: #fff; }
+#lightbox-count { font-size: 15px; opacity: .85; }
+#lightbox-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: auto; touch-action: pan-y pinch-zoom; }
+#lightbox-image { max-width: 100vw; max-height: calc(100dvh - 120px); object-fit: contain; user-select: none; transition: transform .2s; cursor: zoom-in; }
+#lightbox-image.zoomed { max-width: none; max-height: none; width: auto; cursor: zoom-out; }
+.lightbox-arrow { position: absolute; top: 50%; transform: translateY(-50%); width: 48px; height: 48px; border-radius: 50%; background: #fff2; }
+#lightbox-prev { left: 12px; }
+#lightbox-next { right: 12px; }
+#lightbox-caption { padding: 10px 16px calc(14px + env(safe-area-inset-bottom)); text-align: center; font-size: 14px; opacity: .9; min-height: 20px; }
+
+/* Окно отправки фото */
+.send-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.send-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; }
+.send-grid.one { grid-template-columns: 1fr; }
+.send-grid.one img { aspect-ratio: auto; max-height: 300px; object-fit: contain; background: #0002; }
+
+#chats-fab { display: none; }
+
+@media (max-width: 760px) {
+  /* Список чатов на весь экран, как стартовый экран Telegram */
+  body.chats-home #side-chat { transform: none; transition: none; width: 100%; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); z-index: 6; background: var(--bg); padding: 8px 6px; }
+  body.chats-home #view-chat { visibility: hidden; }
+  body.chats-home #chats-fab { display: grid; position: fixed; right: 18px; bottom: calc(var(--nav-h) + 18px + env(safe-area-inset-bottom)); width: 58px; height: 58px; border-radius: 50%; z-index: 7; box-shadow: 0 6px 18px #0005; }
+  body.chats-home #chats-fab .icon { width: 26px; height: 26px; }
+  /* Открытый чат — на весь экран, без нижней панели */
+  body[data-view="chat"]:not(.chats-home) #sidebar { display: none; }
+  #chat-messages { padding: 10px 10px; }
+  .message.user { max-width: 86%; }
+  .message.assistant { max-width: 94%; }
+  #composer { margin: 0 8px calc(8px + env(safe-area-inset-bottom)); }
+  .lightbox-arrow { display: none; }
+}
+
+/* Аудио в ленте: расшифровка уже текстом сообщения — в плеере её не повторяем */
+#chat-messages .message .player-transcript { display: none; }

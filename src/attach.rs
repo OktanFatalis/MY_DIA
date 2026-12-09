@@ -11,6 +11,7 @@ pub fn mime(path: &str) -> Option<&'static str> {
         "png" => Some("image/png"),
         "webp" => Some("image/webp"),
         "gif" => Some("image/gif"),
+        "avif" => Some("image/avif"),
         _ => None,
     }
 }
@@ -23,6 +24,7 @@ pub fn split(message: &str) -> Parts {
     let mut out = Parts::default();
     let text: Vec<&str> = message.lines().filter(|line| {
         let Some(path) = line.trim().strip_prefix("![[").and_then(|s| s.strip_suffix("]]")) else { return true };
+        let path = path.split('|').next().unwrap_or(path);
         if mime(path).is_some() { out.images.push(path.to_string()); } else if docs::is_doc(path) { out.docs.push(path.to_string()); } else { return true; }
         false
     }).collect();
@@ -31,6 +33,8 @@ pub fn split(message: &str) -> Parts {
 }
 
 pub fn load(root: &Path, path: &str) -> Result<Image, String> {
+    // AVIF модели не читают — им уходит JPEG-копия, которую нода кладёт рядом.
+    if path.ends_with(".avif") { return load(root, &format!("{path}{}", crate::images::PREVIEW)); }
     let kind = mime(path).ok_or("это не изображение")?;
     let full = vault::resolve(root, path).map_err(|e| e.1)?;
     let size = std::fs::metadata(&full).map_err(|_| format!("нет файла: {path}"))?.len();

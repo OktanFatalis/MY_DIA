@@ -40,6 +40,13 @@ mod stream;
 mod swarm;
 mod swarm_api;
 mod sync;
+mod sync_plan;
+mod sync_scope;
+mod rooms;
+mod images;
+mod transfers;
+mod chat_ops;
+mod static_check;
 mod sync_state;
 mod tls;
 mod tools;
@@ -187,6 +194,13 @@ fn router(app: Arc<App>, max_upload: usize) -> Router {
         .route("/api/logs", get(log::get))
         .route("/api/sync/auto", get(auto_sync::get).post(auto_sync::save))
         .route("/api/chats", get(chats::list))
+        .route("/api/rooms", get(rooms::get).post(rooms::create).put(rooms::update))
+        .route("/api/rooms/note", post(rooms::note))
+        .route("/api/rooms/find", get(rooms::find))
+        .route("/api/image", put(images::upload))
+        .route("/api/chat/delivery", get(chat_ops::delivery))
+        .route("/api/chat/messages", post(chat_ops::change))
+        .route("/api/chat/forward", post(chat_ops::forward))
         .route("/api/speech", get(speech::status).post(speech::action))
         .route("/api/bases/engine", post(embed::choose))
         .route("/api/peer/bases", get(peer::bases))

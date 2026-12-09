@@ -1,5 +1,5 @@
 //! Что происходит с синхронизацией прямо сейчас и чем кончилась прошлая: плашка в настройках.
-use crate::{config, mesh, swarm, sync::{self, Manifest, Peer, Step}, util::ApiResult, App};
+use crate::{config, mesh, swarm, sync::{self, Manifest, Peer}, sync_plan::{self, Step}, util::ApiResult, App};
 use axum::{extract::{Query, State}, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -40,11 +40,14 @@ pub async fn status(State(app): State<Arc<App>>, Query(q): Query<Check>) -> ApiR
         let root = app.vault();
         let local = tokio::task::spawn_blocking(move || sync::manifest(&root)).await??;
         for (id, name, url) in targets {
-            let peer = Peer { app: &app, url, token: s.token() };
-            match sync::remote_manifest(&peer, 15).await {
-                Ok(remote) => {
-                    let base: Manifest = config::read_json(&sync::state_file(&app, &id));
-                    *pending.get_or_insert(0) += sync::plan(&local, &remote, &base).iter().filter(|s| s.1 != Step::Agree).count();
+            let peer = Peer { app: &app, url, token: s.token(), node: id.clone() };
+            match sync::remote_manifest(&peer, 15, "").await {
+                Ok(mut remote) => {
+                    let mut base: Manifest = config::read_json(&sync::state_file(&app, &id));
+                    let skip: Vec<String> = crate::sync_scope::restricted(&app.vault()).into_iter().map(|p| p.0).collect();
+                    for m in [&mut remote, &mut base] { m.retain(|k, _| !skip.iter().any(|p| k.starts_with(p))); }
+                    let local: Manifest = local.iter().filter(|(k, _)| !skip.iter().any(|p| k.starts_with(p))).map(|(k, v)| (k.clone(), v.clone())).collect();
+                    *pending.get_or_insert(0) += sync_plan::plan(&local, &remote, &base).iter().filter(|s| s.1 != Step::Agree).count();
                     online = Some(true);
                 }
                 Err(e) => { problem = Some(format!("{name}: {}", e.1)); online = online.or(Some(false)); }

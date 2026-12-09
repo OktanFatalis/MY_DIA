@@ -32,7 +32,9 @@ const timeName = (now = new Date()) => isoDate(now) + '_' + now.toTimeString().s
 
 /** Загружает файл в notes/Изображения или notes/Вложения и возвращает путь. */
 async function uploadFile(body, name, folder = 'Вложения') {
-  const path = 'notes/' + folder + '/' + isoDate(new Date()).slice(0, 7) + '/' + cleanName(name);
+  // В чате-папке вложения лежат в его files/ — и уезжают вместе с чатом туда, где он хранится.
+  const inRoom = state.view === 'chat' && isRoom(chat.path);
+  const path = (inRoom ? roomDir(chat.path) + '/files/' : 'notes/' + folder + '/' + isoDate(new Date()).slice(0, 7) + '/') + cleanName(name);
   return (await api('/api/upload?' + query({ path }), { method: 'PUT', body })).path;
 }
 
@@ -46,28 +48,25 @@ function paintAttached() {
 }
 
 function checkRoom() {
-  if (attach.items.length >= state.status.max_images) throw new Error('Не больше ' + state.status.max_images + ' вложений в сообщении');
+  const limit = isRoom(chat.path) ? (state.status?.chat_max_files || 10) : (state.status?.max_images || 4);
+  if (attach.items.length >= limit) throw new Error('Не больше ' + limit + ' вложений в сообщении');
 }
 
-/** Уменьшает снимок и переводит в JPEG: модели не нужны десятки мегапикселей. */
+/** Уменьшает снимок и сжимает: модели и ленте не нужны десятки мегапикселей. */
 async function addImage(source) {
   checkRoom();
-  const image = await createImageBitmap(source, { imageOrientation: 'from-image' }).catch(() => { throw new Error('Не удалось прочитать изображение'); });
-  const scale = Math.min(1, state.status.image_max_side / Math.max(image.width, image.height));
-  const canvas = el('canvas', { width: Math.max(1, Math.round(image.width * scale)), height: Math.max(1, Math.round(image.height * scale)) });
-  const c = canvas.getContext('2d');
-  c.fillStyle = '#fff';
-  c.fillRect(0, 0, canvas.width, canvas.height);
-  c.drawImage(image, 0, 0, canvas.width, canvas.height);
-  const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.88));
-  attach.items.push({ blob, url: URL.createObjectURL(blob), path: null });
+  // Снимок появляется сразу, сжатие (формат и качество — из настроек «Фото и файлы») — при отправке.
+  attach.items.push({ blob: source, name: source.name || '', url: URL.createObjectURL(source), path: null, squeeze: true });
   paintAttached();
 }
 
 function addDocument(file) {
   checkRoom();
-  if (file.size > MAX_FILE) throw new Error('Файл больше ' + MAX_FILE / 1e6 + ' МБ');
-  if (!/\.(pdf|docx|txt|md|csv|tsv|json|xml|html|toml|ya?ml|log|ini|rs|py|js|ts|java|c|cpp|h|sh|ics)$/i.test(file.name)) throw new Error('Из этого файла нельзя достать текст: подойдут PDF, DOCX и текстовые файлы');
+  // В чате-папке файл хранится как есть (оригинал любого типа); модели — только то, из чего можно достать текст.
+  const keep = isRoom(chat.path);
+  const max = keep ? (state.status?.chat_max_file_mb || 200) * 1e6 : MAX_FILE;
+  if (file.size > max) throw new Error('Файл больше ' + max / 1e6 + ' МБ');
+  if (!keep && !/\.(pdf|docx|txt|md|csv|tsv|json|xml|html|toml|ya?ml|log|ini|rs|py|js|ts|java|c|cpp|h|sh|ics)$/i.test(file.name)) throw new Error('Из этого файла нельзя достать текст: подойдут PDF, DOCX и текстовые файлы');
   attach.items.push({ blob: file, name: cleanName(file.name), url: null, path: null });
   paintAttached();
 }
@@ -77,15 +76,10 @@ const addFiles = safe(async (list) => { for (const file of list) if (file.type.s
 /** Забирает вложения из поля ввода: загружает в заметки и возвращает ссылки для сообщения. */
 async function takeAttached() {
   const items = attach.items.slice();
-  const now = new Date();
-  for (const [i, item] of items.entries()) {
-    if (item.path) continue;
-    item.path = item.url ? await uploadFile(item.blob, 'Фото ' + timeName(now) + (i ? ' ' + (i + 1) : '') + '.jpg', 'Изображения') : await uploadFile(item.blob, item.name);
-  }
-  if (items.length) await loadTree();
+  const { links } = await uploadAll(items, null);
   attach.items = [];
   paintAttached();
-  return { items, links: items.map((i) => '![[' + i.path + ']]') };
+  return { items, links };
 }
 
 function giveBack(items) {

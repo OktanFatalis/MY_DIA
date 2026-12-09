@@ -7,8 +7,14 @@
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/app.css">
 <link rel="stylesheet" href="/chat.css">
+<link rel="stylesheet" href="/rooms.css">
+<link rel="stylesheet" href="/tg.css">
+<link rel="stylesheet" href="/tg-chat.css">
+<link rel="stylesheet" href="/tg-bubble.css">
+<link rel="stylesheet" href="/tg-select.css">
 <link rel="stylesheet" href="/board.css">
 <link rel="stylesheet" href="/media.css">
+<link rel="stylesheet" href="/voice.css">
 <link rel="stylesheet" href="/vault.css">
 <link rel="stylesheet" href="/calendar.css">
 <link rel="stylesheet" href="/plugins.css">
@@ -64,6 +70,10 @@
       <button class="icon-button menu-button" data-icon="menu" title="Список"></button>
       <h1 class="view-title" id="chat-title">Новый чат</h1>
       <span id="chat-badge" hidden></span>
+      <button class="icon-button" id="chat-search-button" data-icon="search" title="Поиск в чате: текст, фото, файлы, ссылки" hidden></button>
+      <button class="icon-button" id="chat-pick-button" data-icon="check" title="Выбрать сообщения: удалить, переслать" hidden></button>
+      <button class="icon-button" id="chat-process-button" data-icon="spark" title="Обработать ИИ" hidden></button>
+      <button class="icon-button" id="chat-room-button" data-icon="gear" title="Настройки чата: вид и хранение" hidden></button>
       <button class="icon-button" id="summarize-button" data-icon="save" title="Конспект в заметки" hidden></button>
       <button class="icon-button" id="header-new-chat" data-icon="plus" title="Новый чат"></button>
     </header>
@@ -79,7 +89,8 @@
         <div class="record-actions">
           <button type="button" class="record-button" id="record-cancel" data-icon="close" title="Отменить"></button>
           <span class="record-orb"><span id="record-halo"></span><span class="record-core" data-icon="mic"></span></span>
-          <button type="button" class="record-button primary" id="record-done" data-icon="check" title="Готово"></button>
+          <span class="record-send"><button type="button" class="record-button" id="record-text" data-icon="text" title="Отправить текстом" hidden></button>
+          <button type="button" class="record-button primary" id="record-done" data-icon="check" title="Готово"></button></span>
         </div>
       </div>
       <div class="composer-row">
@@ -178,6 +189,22 @@
 <script src="/js/chat-menu.js"></script>
 <script src="/js/chat-list.js"></script>
 <script src="/js/chat-groups.js"></script>
+<script src="/js/tg-ui.js"></script>
+<script src="/js/rooms.js"></script>
+<script src="/js/room-info.js"></script>
+<script src="/js/chat-media.js"></script>
+<script src="/js/chat-find.js"></script>
+<script src="/js/chat-dates.js"></script>
+<script src="/js/lightbox.js"></script>
+<script src="/js/send-files.js"></script>
+<script src="/js/voice-msg.js"></script>
+<script src="/js/video-card.js"></script>
+<script src="/js/chat-bubble.js"></script>
+<script src="/js/board-card.js"></script>
+<script src="/js/attach-sheet.js"></script>
+<script src="/js/media-prefs.js"></script>
+<script src="/js/delivery-ui.js"></script>
+<script src="/js/msg-select.js"></script>
 <script src="/js/chat.js"></script>
 <script src="/js/calendar.js"></script>
 <script src="/js/calendar-grid.js"></script>

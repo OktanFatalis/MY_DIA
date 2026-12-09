@@ -1,7 +1,7 @@
 // Общее: запросы к ноде, создание элементов, переключение разделов.
 const $ = (id) => document.getElementById(id);
 const state = { status: null, view: 'chat' };
-const BASE_NAMES = { notes: 'Заметки', archive: 'Архив', chats: 'Чаты ИИ', bases: 'Базы' };
+const BASE_NAMES = { notes: 'Заметки', archive: 'Архив', chats: 'Чаты', bases: 'Базы' };
 
 async function api(path, options = {}) {
   const opts = { ...options, headers: { 'x-mydia': '1', ...options.headers } };
@@ -68,6 +68,7 @@ function showView(name) {
   if (state.view !== name && views[state.view]?.leave) views[state.view].leave();
   if (state.view !== name) window.closePdfSheet?.();
   state.view = name;
+  document.body.dataset.view = name;
   document.body.classList.remove('drawer');
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + name));
   // Холст — режим заметки, а сейф открывается из заметок: в меню подсвечиваются «Заметки».

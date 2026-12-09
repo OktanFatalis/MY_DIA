@@ -1,0 +1,90 @@
+/* Окна в духе Telegram: страница с шапкой «← Заголовок ✓», секции со строками, карточка с текстовыми кнопками. */
+dialog.tg-page { width: min(440px, 100vw); height: min(760px, 100dvh); max-width: 100vw; max-height: 100dvh; padding: 0; border: 0; border-radius: 14px; background: var(--side); color: var(--text);
+  display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 18px 60px #0007; animation: tg-in .18s ease-out; }
+dialog.tg-page:not([open]) { display: none; }
+dialog.tg-page::backdrop, dialog.tg-alert::backdrop { background: #0009; }
+@keyframes tg-in { from { opacity: 0; transform: translateY(12px); } }
+.tg-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; min-height: 56px; background: var(--card); border-bottom: 1px solid var(--line); flex: none; }
+.tg-head h3 { flex: 1; margin: 0 0 0 6px; font-size: 19px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-done { color: var(--accent); }
+.tg-body { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 16px; }
+.tg-error { color: var(--danger); font-size: 13px; padding: 8px 18px 0; }
+.tg-error:empty { display: none; }
+
+.tg-hero { display: flex; align-items: center; gap: 16px; padding: 18px 18px 20px; background: var(--card); }
+.tg-avatar-edit { position: relative; flex: none; padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; }
+.tg-avatar-camera { position: absolute; inset: 0; border-radius: 50%; display: grid; place-content: center; background: #0006; color: #fff; opacity: .9; }
+.tg-avatar-camera .icon { width: 28px; height: 28px; }
+.tg-input { flex: 1; min-width: 0; background: none; border: 0; border-bottom: 2px solid var(--line); padding: 8px 2px; font-size: 18px; color: var(--text); outline: none; border-radius: 0; }
+.tg-input:focus { border-bottom-color: var(--accent); }
+
+.tg-section { background: var(--card); margin-top: 10px; padding: 4px 0; }
+.tg-section h4 { margin: 10px 18px 4px; font-size: 14px; font-weight: 600; color: var(--accent); }
+.tg-hint { margin: 6px 18px 4px; font-size: 13px; color: var(--muted); line-height: 1.4; }
+.tg-row { display: flex; align-items: center; gap: 18px; width: 100%; min-height: 52px; padding: 8px 18px; background: none; border: 0; text-align: left; color: inherit; font: inherit; }
+button.tg-row { cursor: pointer; }
+button.tg-row:hover, .tg-row-label:hover .tg-row { background: var(--hover); }
+.tg-row-label { display: block; cursor: pointer; }
+.tg-row-icon { flex: none; width: 24px; display: grid; place-content: center; color: var(--muted); }
+.tg-row-icon .icon { width: 22px; height: 22px; }
+.tg-row-icon.tinted { width: 30px; height: 30px; border-radius: 8px; background: var(--tint); color: #fff; }
+.tg-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tg-row-title { font-size: 16px; overflow: hidden; text-overflow: ellipsis; }
+.tg-row-text small { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+.tg-radio { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--muted); position: relative; transition: border-color .15s; }
+.tg-radio.on { border-color: var(--accent); }
+.tg-radio.on::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--accent); }
+.tg-check { flex: none; width: 20px; height: 20px; accent-color: var(--accent); }
+.tg-devices { border-top: 1px solid var(--line); margin-top: 4px; }
+
+/* Карточка: заголовок, содержимое, текстовые кнопки справа */
+dialog.tg-alert { width: min(400px, calc(100vw - 32px)); max-height: 88dvh; overflow-y: auto; padding: 22px 22px 10px; border: 0; border-radius: 14px; background: var(--card); color: var(--text); box-shadow: 0 18px 60px #0007; animation: tg-in .16s ease-out; }
+dialog.tg-alert h3 { margin: 0 0 14px; font-size: 19px; font-weight: 600; }
+.tg-alert-body { display: flex; flex-direction: column; gap: 10px; }
+.tg-alert-body .tg-row { padding: 8px 0; }
+.tg-alert-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
+.tg-text-button { background: none; border: 0; color: var(--accent); font-weight: 600; font-size: 15px; padding: 10px 14px; border-radius: 8px; cursor: pointer; }
+.tg-text-button:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.tg-text-button.danger { color: var(--danger); }
+.tg-text-button:disabled { opacity: .5; }
+.tg-textarea { width: 100%; background: none; border: 0; border-bottom: 2px solid var(--line); color: var(--text); padding: 8px 2px; font: inherit; font-size: 16px; resize: vertical; outline: none; }
+.tg-textarea:focus { border-bottom-color: var(--accent); }
+.tg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.tg-chip { border: 0; border-radius: 16px; padding: 7px 13px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-size: 14px; cursor: pointer; }
+.tg-search { margin: 10px 14px; width: calc(100% - 28px); border: 0; border-radius: 20px; padding: 10px 16px; background: var(--hover); color: var(--text); font-size: 16px; outline: none; }
+.tg-list { background: var(--card); }
+
+/* Значки чата */
+.tg-emoji-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.tg-emoji { font-size: 26px; aspect-ratio: 1; border: 0; border-radius: 12px; background: var(--hover); cursor: pointer; }
+.tg-emoji.on { outline: 2px solid var(--accent); }
+
+/* Профиль чата */
+.tg-profile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 22px 16px 14px; background: var(--card); text-align: center; }
+.tg-profile h2 { margin: 10px 0 0; font-size: 22px; font-weight: 600; }
+.tg-profile p { margin: 0; color: var(--muted); font-size: 14px; }
+.tg-actions { display: flex; gap: 8px; padding: 6px 14px 14px; background: var(--card); }
+.tg-action { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 4px; border: 0; border-radius: 12px; background: var(--hover); color: var(--accent); font-size: 13px; cursor: pointer; }
+.tg-action .icon { width: 22px; height: 22px; }
+.tg-media { background: var(--card); margin-top: 10px; min-height: 200px; }
+.tg-tabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--card); z-index: 1; }
+.tg-tab { flex: 1 0 auto; padding: 13px 14px; border: 0; background: none; color: var(--muted); font-weight: 600; font-size: 14px; border-bottom: 3px solid transparent; cursor: pointer; }
+.tg-tab.on { color: var(--accent); border-bottom-color: var(--accent); }
+.tg-media-body { padding: 2px; }
+.tg-media .media-grid { max-height: none; gap: 2px; }
+.tg-media .media-photo { border-radius: 0; }
+.media-right { flex: none; display: flex; align-items: center; gap: 2px; color: var(--muted); font-size: 12px; }
+
+/* Календарь */
+.tg-cal-head { display: flex; align-items: center; justify-content: space-between; text-transform: capitalize; }
+.tg-cal-week, .tg-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.tg-cal-week span { font-size: 12px; color: var(--muted); padding: 6px 0; }
+.tg-day { aspect-ratio: 1; border: 0; border-radius: 50%; background: none; color: var(--muted); opacity: .45; font-size: 15px; }
+.tg-day.has { opacity: 1; color: var(--text); font-weight: 600; cursor: pointer; }
+.tg-day.has:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.tg-day.today { box-shadow: inset 0 0 0 2px var(--accent); }
+
+@media (max-width: 760px) {
+  dialog.tg-page { width: 100vw; height: 100dvh; border-radius: 0; animation: tg-slide .2s ease-out; }
+  @keyframes tg-slide { from { transform: translateX(30%); opacity: .4; } }
+}

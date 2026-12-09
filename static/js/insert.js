@@ -121,7 +121,7 @@ function swallowClick() {
 }
 
 /** Правая кнопка мыши или долгое нажатие пальцем. С Shift остаётся обычное меню браузера. */
-function onHold(node, accept, open) {
+function onHold(node, accept, open, delay = 650) {
   let timer = null, start = null, touched = 0;
   const stop = () => clearTimeout(timer);
   node.addEventListener('pointerdown', (e) => {
@@ -135,7 +135,7 @@ function onHold(node, accept, open) {
       navigator.vibrate?.(12);
       swallowClick();
       open(start.x, start.y, e);
-    }, 650);
+    }, delay);
   });
   node.addEventListener('pointermove', (e) => { if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) stop(); });
   ['pointerup', 'pointercancel', 'scroll'].forEach((t) => node.addEventListener(t, stop));

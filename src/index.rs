@@ -111,7 +111,8 @@ pub fn scan(db: &mut Connection, data: &Path, chunk_chars: usize) -> rusqlite::R
     let known: HashMap<String, (i64, i64)> = db.prepare("SELECT path, mtime, size FROM files")?
         .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
         .collect::<Result<_, _>>()?;
-    let all = vault::list(&root);
+    // JPEG-копии фото в AV1 — служебные (для ИИ), в поиск не идут.
+    let all: Vec<_> = vault::list(&root).into_iter().filter(|e| !e.path.ends_with(crate::images::PREVIEW)).collect();
     let on_disk: HashMap<String, (i64, u64)> = all.iter().filter(|e| !e.dir).map(|e| (e.path.clone(), (e.mtime, e.size))).collect();
     let mut recorded: HashMap<String, Vec<String>> = HashMap::new();
     for row in db.prepare("SELECT src, path FROM audio")?.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))? {

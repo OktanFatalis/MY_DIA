@@ -69,7 +69,7 @@ function captureContext(stream) {
 }
 
 /** Запись до нажатия «Готово». Возвращает null при отмене. */
-async function record({ keep, title }) {
+async function record({ keep, title, choose = false }) {
   if (voice.active) return null;
   if (!navigator.mediaDevices) throw new Error('Микрофон доступен только по https или на localhost');
   voice.active = true;
@@ -90,7 +90,7 @@ async function record({ keep, title }) {
     context = captureContext(stream);
     await context.audioWorklet.addModule('/js/pcm-worklet.js');
     await context.resume();
-    openRecorder(title, settings.live);
+    openRecorder(title, settings.live, choose);
     live = liveTranscriber(context.sampleRate, settings.live ? showLive : () => {});
     tap = new AudioWorkletNode(context, 'pcm-tap', { numberOfOutputs: 0 });
     tap.port.onmessage = (e) => { if (keep) everything.push(e.data); recorderUi.level = Math.max(recorderUi.level, loudness(e.data)); live.push(e.data); };
@@ -104,7 +104,8 @@ async function record({ keep, title }) {
     timer = setInterval(() => { $('record-time').textContent = clock((Date.now() - recorderUi.started) / 1000); }, 250);
     safe(checkSpeech)();
     const accepted = await new Promise((resolve) => {
-      $('record-done').onclick = () => resolve(true);
+      $('record-done').onclick = () => resolve('voice');
+      $('record-text').onclick = () => resolve('text');
       $('record-cancel').onclick = () => resolve(false);
     });
     clearInterval(timer);
@@ -114,8 +115,8 @@ async function record({ keep, title }) {
     if (!accepted) return null;
     recorderBusy();
     const rate = context.sampleRate;
-    const result = { ...(await live.finish()), settings };
-    if (keep) {
+    const result = { ...(await live.finish()), settings, mode: accepted };
+    if (keep && accepted !== 'text') {
       if (recorder) {
         const type = recorder.mimeType;
         result.blob = new Blob(parts, { type });
@@ -133,21 +134,28 @@ async function record({ keep, title }) {
 /** Диктовка: распознанный текст попадает в поле сообщения. */
 async function dictate() {
   const result = await record({ keep: false, title: 'Голосовой ввод' });
-  if (!result) return;
+  if (result) putDictated(result);
+}
+
+/** Распознанный текст — в поле сообщения; длинный разворачивает поле на весь экран. */
+function putDictated(result) {
+  $('composer').classList.toggle('expanded', false);
   if (!result.text) return toast(result.error || 'Речь не распознана', !!result.error);
   const area = $('chat-input');
   area.value = (area.value.trim() + ' ' + result.text).trim();
   area.dispatchEvent(new Event('input'));
   area.focus();
+  if (area.value.length > (state.status?.expand_chars || 280)) setExpanded(true);
 }
 
 /** Аудиозаметка: сохраняется оригинал, расшифровка и время каждого слова. */
 async function voiceNote() {
   const result = await record({ keep: true, title: 'Аудиозаметка' });
   if (!result) return;
+  const room = state.view === 'chat' && isRoom(chat.path) ? roomDir(chat.path) + '/files' : '';
   let saved;
   try {
-    saved = await api('/api/audio?' + query(result.query), { method: 'PUT', body: result.blob });
+    saved = await api('/api/audio?' + query({ ...result.query, ...(room ? { dir: room } : {}) }), { method: 'PUT', body: result.blob });
   } catch (e) {
     // Если нода недоступна, не теряем запись.
     el('a', { href: URL.createObjectURL(result.blob), download: 'zapis.' + result.query.ext }).click();
@@ -155,11 +163,13 @@ async function voiceNote() {
   }
   await api('/api/transcript', { json: { note: saved.path, audio: saved.audio, text: result.text, words: result.words } });
   if (result.error) toast(result.error, true);
+  // В чате-папке запись становится сообщением: файл и расшифровка.
+  if (room) return postVoice(saved.audio, result.text);
   await loadTree();
   await openFile(saved.path);
 }
 
 function initVoice() {
-  $('mic-button').addEventListener('click', safe(dictate));
+  $('mic-button').addEventListener('click', safe(voiceMessage));
   $('voice-note-button').addEventListener('click', safe(voiceNote));
 }

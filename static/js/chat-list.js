@@ -2,7 +2,8 @@
 const GROUPS_FILE = 'chats/groups.json';
 const CHAT_ARCHIVE = 'chats/Архив/';
 const CHAT_SORTS = [['new', 'Сначала новые'], ['old', 'Сначала старые'], ['name', 'По названию'], ['model', 'По модели'], ['group', 'По группам']];
-const chats = { list: [], groups: [], of: {}, mtime: null, sort: localStorage.getItem('mydia-chat-sort') || 'new', archive: false, picking: false, picked: new Set(), filter: '' };
+const chats = { list: [], groups: [], of: {}, mtime: null, sort: localStorage.getItem('mydia-chat-sort') || 'new', archive: false, picking: false, picked: new Set(), filter: '', query: '' };
+const STORAGE_MARK = { local: ['lock', 'Только на этом устройстве'], nodes: ['phone', 'Хранится на выбранных устройствах, остальные лишь передают'] };
 
 async function loadGroups() {
   // Пока ни одной группы не создано, файла нет — и спрашивать его незачем.
@@ -55,22 +56,38 @@ async function loadChats() {
 }
 
 function shownChats() {
-  const list = chats.list.filter((c) => c.archived === chats.archive && (!chats.filter || chats.of[c.path] === chats.filter));
+  const q = chats.query.trim().toLowerCase();
+  const list = chats.list.filter((c) => c.archived === chats.archive && (!chats.filter || chats.of[c.path] === chats.filter)
+    && (!q || chatName(c.path).toLowerCase().includes(q) || (c.preview || '').toLowerCase().includes(q)));
   const order = (c) => { const i = chats.groups.findIndex((g) => g.id === chats.of[c.path]); return i < 0 ? chats.groups.length : i; };
   const by = { new: (a, b) => b.mtime - a.mtime, old: (a, b) => a.mtime - b.mtime, name: (a, b) => chatName(a.path).localeCompare(chatName(b.path), 'ru'),
     model: (a, b) => a.model.localeCompare(b.model, 'ru') || b.mtime - a.mtime, group: (a, b) => order(a) - order(b) || b.mtime - a.mtime };
   return list.sort(by[chats.sort] || by.new);
 }
 
+/** Аватар строки: фото, эмодзи или инициалы (см. avatarNode). */
+const chatAvatar = (c) => avatarNode({ title: chatName(c.path), icon: c.icon, photo: c.photo, kind: c.kind, color: groupOf(c.path)?.color }, narrow() ? 54 : 46);
+
+/** Сегодня — время, на этой неделе — день, раньше — дата. */
+function shortWhen(ms) {
+  const d = new Date(ms), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' });
+  if (now - d < 6 * 864e5) return d.toLocaleDateString('ru', { weekday: 'short' });
+  return d.toLocaleDateString('ru', { day: '2-digit', month: '2-digit', ...(d.getFullYear() === now.getFullYear() ? {} : { year: '2-digit' }) });
+}
+
 function chatRow(c) {
   const group = groupOf(c.path), picked = chats.picked.has(c.path);
+  const mark = STORAGE_MARK[c.storage];
   const row = el('button', { type: 'button', class: 'item chat-item' + (c.path === chat.path ? ' active' : '') + (group ? ' grouped' : '') + (picked ? ' picked' : ''), title: c.path },
-    chats.picking ? el('span', { class: 'pick-box' }, picked ? icon('check') : null) : null,
-    el('span', { class: 'chat-text' }, el('span', { class: 'chat-name' }, chatName(c.path)),
-      el('small', {}, modelBadge(c), el('span', {}, new Date(c.mtime).toLocaleString('ru', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })))));
+    chats.picking ? el('span', { class: 'pick-box' }, picked ? icon('check') : null) : chatAvatar(c),
+    el('span', { class: 'chat-text' },
+      el('span', { class: 'chat-line' }, el('span', { class: 'chat-name' }, chatName(c.path)), mark ? el('span', { class: 'chat-storage', title: mark[1] }, icon(mark[0])) : null, el('small', { class: 'chat-when' }, shortWhen(c.mtime))),
+      el('span', { class: 'chat-line' }, el('small', { class: 'chat-preview' }, c.preview || (c.kind === 'notes' ? 'Пусто — кидайте сюда всё подряд' : 'Нет сообщений')), modelBadge(c))));
   if (group) row.style.setProperty('--group', group.color);
   row.addEventListener('click', safe(() => {
     if (chats.picking) return togglePick(c.path);
+    if (state.view !== 'chat') showView('chat');
     return openChat(c.path);
   }));
   // Правая кнопка — меню чата, долгое нажатие пальцем — выбор нескольких.
@@ -143,7 +160,8 @@ async function archiveChats(paths, on) {
     for (const from of paths) {
       if (from.startsWith(CHAT_ARCHIVE) === on) continue;
       const to = on ? CHAT_ARCHIVE + from.slice('chats/'.length) : 'chats/' + from.slice(CHAT_ARCHIVE.length);
-      await api('/api/move', { json: { from, to } });
+      // Чат-папка переезжает целиком: сообщения, настройки, вложения.
+      await api('/api/move', { json: isRoom(from) ? { from: roomDir(from), to: roomDir(to) } : { from, to } });
       done.push([from, to]);
       if (chat.path === from) chat.path = to;
     }
@@ -162,7 +180,7 @@ async function deleteChats(paths) {
   const done = [];
   try {
     for (const path of paths) {
-      await api('/api/file?' + query({ path }), { method: 'DELETE' });
+      await api('/api/file?' + query({ path: isRoom(path) ? roomDir(path) : path }), { method: 'DELETE' });
       done.push([path, null]);
       if (chat.path === path) newChat();
     }
@@ -201,7 +219,9 @@ function initChatList() {
   head.querySelector('#new-chat-button').before(sort,
     iconButton('task', 'Выбрать чаты', () => { if (!stopPicking()) { chats.picking = true; renderChats(); } }, { id: 'chat-select-button' }),
     iconButton('box', 'Архив', () => { chats.archive = !chats.archive; chats.picking = false; chats.picked.clear(); renderChats(); }, { id: 'chat-archive-button' }));
-  head.after(el('div', { id: 'chat-groups' }), el('div', { id: 'chat-bulk', hidden: true }));
+  const find = el('input', { class: 'input', id: 'chat-filter', type: 'search', placeholder: 'Поиск по чатам', autocomplete: 'off' });
+  find.addEventListener('input', () => { chats.query = find.value; renderChats(); });
+  head.after(el('div', { class: 'chat-filter-row' }, find), el('div', { id: 'chat-groups' }), el('div', { id: 'chat-bulk', hidden: true }));
   // Правая кнопка по пустому месту списка — новая группа.
   onHold($('chat-list'), (e) => !e.target.closest('.chat-item'), (x, y) => {
     const menu = popover('chat-actions', pointAnchor(x, y), textButton('plus', 'Новая группа', () => { $('chat-actions').close(); return editGroup(null, []); }, { id: 'chat-new-group', class: 'btn menu-item' }));

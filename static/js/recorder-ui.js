@@ -58,11 +58,17 @@ function showLive(done, partial, error) {
   });
   while (box.children.length > words.length) { box.lastChild.remove(); box.lastElementChild.remove(); }
   $('live-hint').hidden = words.length > 0 || !!error;
+  // Длинная речь разворачивает панель на весь экран.
+  if (state.view === 'chat' && words.length > (state.status?.expand_words || 40)) $('composer').classList.add('expanded');
   $('live-error').textContent = error || '';
   $('live-text').scrollTop = $('live-text').scrollHeight;
 }
 
-function openRecorder(title, showText) {
+function openRecorder(title, showText, choose = false) {
+  // В чате запись можно отправить голосовым или текстом; в заметках и на холсте — только текстом.
+  $('record-text').hidden = !choose;
+  $('record-done').title = choose ? 'Отправить голосовым' : 'Готово';
+  setIcon($('record-done'), choose ? 'send' : 'check');
   $('record-title').textContent = title;
   $('record-time').textContent = '0:00';
   $('live-words').replaceChildren();
@@ -76,7 +82,7 @@ function openRecorder(title, showText) {
   // Вне чата (диктовка в заметку, на холст) панель всплывает листом снизу.
   if (state.view === 'chat') $('composer').classList.add('recording');
   else document.body.append(el('div', { id: 'record-sheet' }, $('record-bar')));
-  $('record-done').disabled = $('record-cancel').disabled = false;
+  $('record-done').disabled = $('record-cancel').disabled = $('record-text').disabled = false;
   cancelAnimationFrame(recorderUi.frame);
   recorderUi.frame = requestAnimationFrame(paintWave);
 }
@@ -85,7 +91,7 @@ function recorderBusy() {
   recorderUi.busy = true;
   $('record-bar').classList.add('processing');
   $('record-title').textContent = 'Распознаю…';
-  $('record-done').disabled = $('record-cancel').disabled = true;
+  $('record-done').disabled = $('record-cancel').disabled = $('record-text').disabled = true;
 }
 
 /** Закрывает панель и стирает живой текст: он не должен оставаться у поля ввода. */
