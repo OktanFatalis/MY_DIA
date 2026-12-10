@@ -30,7 +30,7 @@ pub fn parse_link(link: &str) -> Option<(Vec<String>, String, String)> {
 }
 
 async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
-    let Some(_open) = app.open_session().await else {
+    let Some(_open) = app.data_session().await else {
         return ApiError(StatusCode::LOCKED, "данные заперты".into()).into_response();
     };
     let Some(s) = swarm::load(&app) else { return ApiError(StatusCode::UNAUTHORIZED, "нода не в рое".into()).into_response() };
@@ -44,7 +44,8 @@ async fn guard(State(app): State<Arc<App>>, req: Request, next: Next) -> Respons
         }
     }
     // Служебные запросы роя не продлевают время до запирания данных.
-    if !path.starts_with("/api/mesh/") { app.touch(); }
+    // Запросы других устройств не держат открытым и вход по паролю: только зашифрованный диск.
+    if !path.starts_with("/api/mesh/") && crate::crypt::password_locked(&app.data) { app.touch(); }
     // Запросы синхронизации (не моделей) видны на этой ноде в плашке состояния.
     if path.starts_with("/api/sync") || path == "/api/raw" { crate::sync_state::touched(&app); }
     next.run(req).await
@@ -57,6 +58,7 @@ fn share_router(app: &Arc<App>) -> Router {
         .route("/api/sync/file", put(sync::put_file).delete(sync::delete_file))
         .route("/api/raw", get(crate::files_api::raw))
         .route("/api/llm/models", get(crate::models::shared_list))
+        .route("/api/llm/device", get(crate::devices::shared_device))
         .route("/api/llm/bases", get(crate::bases::list))
         .route("/api/llm/search", post(crate::peer::shared_search))
         .route("/api/llm/chat/completions", post(crate::models::shared_chat))
@@ -65,6 +67,11 @@ fn share_router(app: &Arc<App>) -> Router {
         .route("/api/mesh/ping", get(swarm_api::ping))
         .route("/api/mesh/log", get(crate::log::get))
         .route("/api/sync/scopes", get(crate::sync_scope::scopes))
+        .route("/api/sync/space", get(crate::spaces::shared))
+        .route("/api/llm/power", post(crate::remote_speech::shared_power))
+        .route("/api/llm/manage", post(crate::local_models::manage::shared))
+        .route("/api/llm/terminal", post(crate::harness::remote::shared))
+        .route("/api/llm/transcribe", post(crate::remote_speech::shared_transcribe))
         .route("/api/mesh/peers", post(swarm_api::peers))
         .route("/api/mesh/tunnel", get(tunnel::poll))
         .route("/api/mesh/tunnel/{id}", post(tunnel::answer))

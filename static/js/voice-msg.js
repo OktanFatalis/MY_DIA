@@ -2,7 +2,9 @@
 // Можно отправить записью или только текстом. Пузырь появляется сразу, пока запись уходит на ноду.
 
 /** Кнопка микрофона: запись, затем «голосовым» или «текстом». */
-async function voiceMessage() {
+const voiceMessage = () => guarded(voiceRecording, true);
+
+async function voiceRecording() {
   const result = await record({ keep: true, title: 'Голосовое сообщение', choose: true });
   if (!result) return;
   if (result.mode === 'text') return putDictated(result);

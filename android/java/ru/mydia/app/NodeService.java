@@ -81,6 +81,8 @@ public class NodeService extends Service {
                 watch();
                 Models.download(this);
                 Models.busy = false;
+                // Скачанное «зрение» подхватывается только новым запуском сервера модели.
+                if (Models.ready(this, Models.visionOf(Models.chat(this)))) stopModels();
                 launchAll();
             });
             downloader.start();
@@ -114,6 +116,7 @@ public class NodeService extends Service {
     private synchronized void launchAll() {
         try {
             startNode(this);
+            waitForInterface();
             startModels();
             status = "";
         } catch (Exception e) {
@@ -121,6 +124,15 @@ public class NodeService extends Service {
             status = "Ошибка: " + e.getMessage();
             Models.error = status;
         }
+    }
+
+    /** Страница показала чаты (или прошло слишком долго — например, ждёт пароль). */
+    static volatile boolean shown;
+
+    /** Загрузка модели занимает все быстрые ядра и диск: сначала даём открыться интерфейсу. */
+    private void waitForInterface() throws InterruptedException {
+        for (int i = 0; i < 80 && !shown; i++) Thread.sleep(100);
+        shown = true;
     }
 
     private static String random() {
@@ -192,7 +204,13 @@ public class NodeService extends Service {
         token = secrets(c).getString("token");
         if (node != null && node.isAlive()) return;
         File dir = new File(getFilesDir(), "node");
-        copyAssets(getAssets(), "node", dir);
+        // Файлы интерфейса распаковываются только после установки или обновления: на каждый запуск это секунды.
+        File copied = new File(getFilesDir(), "node.version");
+        String version = String.valueOf(getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime);
+        if (!copied.exists() || !version.equals(new String(Files.readAllBytes(copied.toPath()), StandardCharsets.UTF_8))) {
+            copyAssets(getAssets(), "node", dir);
+            Files.write(copied.toPath(), version.getBytes(StandardCharsets.UTF_8));
+        }
         copySpeechModel();
         node = launch("libmydia.so", dir, "node.log", new ArrayList<>());
     }
@@ -219,10 +237,17 @@ public class NodeService extends Service {
             "--api-key-file", embedKey.getAbsolutePath(), "--embedding", "--pooling", "last",
             "-c", "4096", "-b", "2048", "-ub", "2048", "-t", "4"));
         Models.Model model = Models.chat(this);
-        if (!Models.off(this, "chat") && Models.ready(this, model) && !alive(chat)) chat = launch("libllama-server.so", getFilesDir(), "chat.log", Arrays.asList(
+        Models.publish(this);
+        if (Models.off(this, "chat") || !Models.ready(this, model) || alive(chat)) return;
+        List<String> args = new ArrayList<>(Arrays.asList(
             "-m", Models.file(this, model).getAbsolutePath(), "--host", "127.0.0.1", "--port", "8091",
             "--api-key-file", chatKey.getAbsolutePath(), "--jinja", "--chat-template-kwargs", "{\"enable_thinking\":false}",
-            "-c", "6144", "--parallel", "1", "-t", "4", "--cache-reuse", "256"));
+            "-c", "6144", "--parallel", "1", "-t", "4"));
+        Models.Model vision = Models.visionOf(model);
+        // С картинками повторное использование кэша не поддерживается. Крупное фото ужимается, чтобы влезть в контекст.
+        if (Models.ready(this, vision)) args.addAll(Arrays.asList("--mmproj", Models.file(this, vision).getAbsolutePath(), "--image-max-tokens", "1024"));
+        else args.addAll(Arrays.asList("--cache-reuse", "256"));
+        chat = launch("libllama-server.so", getFilesDir(), "chat.log", args);
     }
 
     static boolean alive(Process p) { return p != null && p.isAlive(); }

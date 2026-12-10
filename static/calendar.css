@@ -8,6 +8,8 @@
 #calendar-new { width: 32px; height: 32px; }
 #calendar-fab { display: none; position: absolute; right: 16px; bottom: 18px; width: 54px; height: 54px; border-radius: 17px; background: var(--card); color: var(--accent); box-shadow: 0 3px 14px #0005; z-index: 8; }
 #view-calendar.creating #calendar-fab { display: none; }
+#calendar-voice-fab { display: none; position: absolute; right: 16px; bottom: 82px; width: 54px; height: 54px; border-radius: 17px; background: var(--accent); color: #fff; box-shadow: 0 3px 14px #0005; z-index: 8; }
+#view-calendar.creating #calendar-voice-fab { display: none; }
 /* isolation: слои внутри календаря (колонка часов, события) не вылезают поверх меню. */
 #calendar-pager { isolation: isolate; position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 #calendar-track { position: absolute; inset: 0; --swipe: 0px; --cal-fixed: 0px; }
@@ -118,7 +120,8 @@
   #calendar-views { order: 1; width: 100%; margin: 2px 0 0; }
   .cal-view-button { flex: 1; padding: 5px 0; }
   #calendar-new { display: none; }
-  #calendar-fab { display: inline-grid; }
+  #calendar-fab, #calendar-voice-fab { display: inline-grid; }
+  #calendar-voice { display: none; }
   .cal-number { font-size: 18px; width: 32px; height: 32px; line-height: 32px; }
   .cal-hour-label { padding-right: 4px; }
   .cal-event { padding: 1px 3px; font-size: 11px; }

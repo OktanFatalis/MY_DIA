@@ -9,18 +9,33 @@ function passwordInput(id, placeholder) {
 async function showLockScreen() {
   const info = await api('/api/lock');
   if (!info.locked) return false;
+  const spaces = await api('/api/spaces');
+  const login = spaces.login && !info.encrypted ? spaceInput('unlock-login', 'Логин', 'username') : null;
   const password = passwordInput('unlock-password', info.encrypted ? 'Пароль шифрования' : 'Пароль');
   const submit = el('button', { id: 'unlock-button', class: 'btn-primary' }, 'Открыть');
+  if (login) login.value = savedLogin();
+  const finger = login ? fingerprintRows(spaces) : { rows: [], remember: async () => {} };
   const form = el('form', { class: 'card', id: 'unlock-form' },
-    el('h2', {}, info.encrypted ? 'Данные зашифрованы' : 'Введите пароль'), el('div', { class: 'row' }, password, submit));
+    el('h2', {}, info.encrypted ? 'Данные зашифрованы' : spaces.spaces.find((s) => s.id === spaces.active).name),
+    login, el('div', { class: 'row' }, password, submit), ...finger.rows,
+    // Телефон может отсканировать QR с открытого устройства; здесь QR не показывается.
+    window.MyDiaAndroid ? scanButton('Войти по QR', 'unlock-scan') : null,
+    el('button', { type: 'button', class: 'btn', id: 'unlock-spaces', onclick: safe(showSpaces) }, 'Другое пространство'));
   form.addEventListener('submit', safe(async (e) => {
     e.preventDefault();
     submit.disabled = true;
-    try { await lockApi('unlock', password.value); location.reload(); }
+    try {
+      if (login) {
+        await spacesApi({ action: 'open', id: spaces.active, login: login.value, password: password.value });
+        rememberLogin(login.value);
+        await finger.remember(password.value);
+      } else await lockApi('unlock', password.value);
+      location.reload();
+    }
     finally { submit.disabled = false; }
   }));
   document.body.append(el('div', { id: 'lock-screen' }, form));
-  password.focus();
+  (login && !login.value ? login : password).focus();
   return true;
 }
 
@@ -31,17 +46,4 @@ function showRecovery(key) {
     el('div', { class: 'recovery-code', id: 'master-key' }, key),
     el('div', { class: 'row' }, el('button', { class: 'btn-primary', id: 'master-key-ok', onclick: () => screen.remove() }, 'Ключ записан'))));
   document.body.append(screen);
-}
-
-async function servicesCard() {
-  const list = await api('/api/services');
-  if (!list.length) return null;
-  return section('services-card', 'play', 'Локальные серверы',
-    list.map((s) => el('div', { class: 'row' }, el('span', { class: 'state-dot' + (s.up ? ' on' : '') }), el('span', { class: 'grow' }, s.name),
-      el('button', { type: 'button', class: 'btn', id: 'service-' + s.id, onclick: safe(async (e) => {
-        e.target.disabled = true;
-        e.target.textContent = s.up ? 'Останавливаю…' : 'Запускаю…';
-        try { toast((await api('/api/services', { json: { id: s.id, start: !s.up } })).message || 'Готово'); }
-        finally { await showSettings(); }
-      }) }, s.up ? 'Остановить' : 'Запустить'))));
 }

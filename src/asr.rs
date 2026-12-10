@@ -27,7 +27,7 @@ fn from_tokens(tokens: &[String], times: &[f32]) -> Vec<Word> {
     words
 }
 
-fn from_json(v: &Value) -> Option<Heard> {
+pub fn from_json(v: &Value) -> Option<Heard> {
     let text = v["text"].as_str()?.trim().to_string();
     let words = if v["words"].as_array().is_some_and(|w| !w.is_empty()) {
         serde_json::from_value(v["words"].clone()).unwrap_or_default()
@@ -53,7 +53,7 @@ pub fn expand(arg: &str) -> String {
 }
 
 /// Программа, один раз загрузившая модель: получает путь к WAV строкой, отвечает строкой JSON.
-pub struct Daemon { _child: Child, input: ChildStdin, output: Lines<BufReader<ChildStdout>> }
+pub struct Daemon { argv: Vec<String>, _child: Child, input: ChildStdin, output: Lines<BufReader<ChildStdout>> }
 
 fn spawn(argv: &[String]) -> Result<Daemon, String> {
     let (program, args) = argv.split_first().ok_or("распознавание не настроено")?;
@@ -62,12 +62,13 @@ fn spawn(argv: &[String]) -> Result<Daemon, String> {
         .spawn().map_err(|e| format!("{program}: {e}"))?;
     let input = child.stdin.take().ok_or("нет ввода")?;
     let output = BufReader::new(child.stdout.take().ok_or("нет вывода")?).lines();
-    Ok(Daemon { _child: child, input, output })
+    Ok(Daemon { argv: argv.to_vec(), _child: child, input, output })
 }
 
 async fn ask(app: &App, argv: &[String], path: &str) -> Result<Heard, String> {
     let mut slot = app.asr.lock().await;
-    if slot.is_none() { *slot = Some(spawn(argv)?); }
+    // Другой язык — это другие аргументы программы: запускаем её заново.
+    if slot.as_ref().is_none_or(|d| d.argv != argv) { *slot = Some(spawn(argv)?); }
     let daemon = slot.as_mut().ok_or("распознавание не запустилось")?;
     let exchange = async {
         daemon.input.write_all(format!("{path}\n").as_bytes()).await.ok()?;
@@ -84,15 +85,22 @@ async fn ask(app: &App, argv: &[String], path: &str) -> Result<Heard, String> {
 }
 
 pub fn available(app: &App) -> bool {
+    if crate::remote_speech::chosen(app).is_some() { return true; }
     let cfg = crate::speech::config(app).transcribe;
     !cfg.url.is_empty() || !cfg.command.is_empty() || !cfg.server.is_empty()
 }
 
-pub async fn recognize(app: &App, wav: Vec<u8>) -> Result<Heard, String> {
-    let cfg = crate::speech::config(app).transcribe;
+/// lang — «ru», «en»… или пусто. Модели без выбора языка (GigaAM) подсказку не читают.
+pub async fn recognize(app: &App, wav: Vec<u8>, lang: &str) -> Result<Heard, String> {
+    if let Some(heard) = crate::remote_speech::recognize(app, wav.clone(), lang).await { return heard; }
+    recognize_with(app, crate::speech::config(app).transcribe, wav, lang).await
+}
+
+/// Распознаёт заданной моделью этого устройства.
+pub async fn recognize_with(app: &App, cfg: config::Transcribe, wav: Vec<u8>, lang: &str) -> Result<Heard, String> {
     if cfg.url.is_empty() && crate::speech::off(app) { return Err("распознавание речи выключено — включите его в «Настройках»".into()); }
     if !cfg.url.is_empty() {
-        let res = app.http.post(&cfg.url).header("content-type", "audio/wav").body(wav)
+        let res = app.http.post(&cfg.url).header("content-type", "audio/wav").header("x-language", lang).body(wav)
             .timeout(Duration::from_secs(300)).send().await
             .map_err(|_| "распознавание речи не запущено (Настройки → Локальные серверы)".to_string())?;
         let ok = res.status().is_success();
@@ -102,6 +110,8 @@ pub async fn recognize(app: &App, wav: Vec<u8>) -> Result<Heard, String> {
     }
     let file = app.data.join(format!("voice-{}.wav", random_hex(6)));
     std::fs::write(&file, wav).map_err(|e| e.to_string())?;
+    let mut cfg = cfg;
+    for arg in cfg.server.iter_mut().chain(cfg.command.iter_mut()) { *arg = arg.replace("{lang}", lang); }
     let result = local(app, &cfg, &file.to_string_lossy()).await;
     let _ = std::fs::remove_file(&file);
     result

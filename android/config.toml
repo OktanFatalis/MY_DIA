@@ -15,6 +15,9 @@ index_interval_secs = 10
 chunk_chars = 1200
 search_results = 20
 context_chunks = 3
+# «Только календарь» в чате: сколько дней событий назад и вперёд получает модель
+calendar_past_days = 30
+calendar_ahead_days = 90
 
 # Чат
 default_provider = "phone"
@@ -24,7 +27,7 @@ gocryptfs = "gocryptfs"
 # Запереть данные после стольких минут без обращений (0 — не запирать)
 lock_idle_mins = 10
 # Автосинхронизация с другой нодой, минуты (0 — только кнопкой)
-sync_interval_mins = 5
+sync_interval_mins = 0
 # «В реальном времени» (выбирается в «Настройках»): свои правки уходят сразу, чужие проверяются раз в столько секунд
 sync_realtime_secs = 60
 sync_port = 8095
@@ -120,8 +123,8 @@ id = "whisper-base"
 name = "Whisper base · лёгкая"
 note = "Многоязычная. На телефоне заметно медленнее GigaAM, без меток времени у слов."
 kind = "speech"
-server = ["{lib}/libasrd.so", "whisper", "{files}/speech-models/whisper-base/base-encoder.int8.onnx", "{files}/speech-models/whisper-base/base-decoder.int8.onnx", "{files}/speech-models/whisper-base/base-tokens.txt"]
-command = ["{lib}/libasr.so", "--whisper-encoder={files}/speech-models/whisper-base/base-encoder.int8.onnx", "--whisper-decoder={files}/speech-models/whisper-base/base-decoder.int8.onnx", "--tokens={files}/speech-models/whisper-base/base-tokens.txt", "--num-threads=4", "{wav}"]
+server = ["{lib}/libasrd.so", "whisper", "{files}/speech-models/whisper-base/base-encoder.int8.onnx", "{files}/speech-models/whisper-base/base-decoder.int8.onnx", "{files}/speech-models/whisper-base/base-tokens.txt", "{lang}"]
+command = ["{lib}/libasr.so", "--whisper-encoder={files}/speech-models/whisper-base/base-encoder.int8.onnx", "--whisper-decoder={files}/speech-models/whisper-base/base-decoder.int8.onnx", "--tokens={files}/speech-models/whisper-base/base-tokens.txt", "--whisper-language={lang}", "--num-threads=4", "{wav}"]
 downloads = [
   { url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-encoder.int8.onnx", to = "{files}/speech-models/whisper-base/base-encoder.int8.onnx", size = 29120534, sha256 = "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11" },
   { url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/main/base-decoder.int8.onnx", to = "{files}/speech-models/whisper-base/base-decoder.int8.onnx", size = 130672026, sha256 = "9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d" },
@@ -133,8 +136,8 @@ id = "whisper-small"
 name = "Whisper small · точнее"
 note = "Многоязычная. На телефоне заметно медленнее GigaAM, без меток времени у слов."
 kind = "speech"
-server = ["{lib}/libasrd.so", "whisper", "{files}/speech-models/whisper-small/small-encoder.int8.onnx", "{files}/speech-models/whisper-small/small-decoder.int8.onnx", "{files}/speech-models/whisper-small/small-tokens.txt"]
-command = ["{lib}/libasr.so", "--whisper-encoder={files}/speech-models/whisper-small/small-encoder.int8.onnx", "--whisper-decoder={files}/speech-models/whisper-small/small-decoder.int8.onnx", "--tokens={files}/speech-models/whisper-small/small-tokens.txt", "--num-threads=4", "{wav}"]
+server = ["{lib}/libasrd.so", "whisper", "{files}/speech-models/whisper-small/small-encoder.int8.onnx", "{files}/speech-models/whisper-small/small-decoder.int8.onnx", "{files}/speech-models/whisper-small/small-tokens.txt", "{lang}"]
+command = ["{lib}/libasr.so", "--whisper-encoder={files}/speech-models/whisper-small/small-encoder.int8.onnx", "--whisper-decoder={files}/speech-models/whisper-small/small-decoder.int8.onnx", "--tokens={files}/speech-models/whisper-small/small-tokens.txt", "--whisper-language={lang}", "--num-threads=4", "{wav}"]
 downloads = [
   { url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-encoder.int8.onnx", to = "{files}/speech-models/whisper-small/small-encoder.int8.onnx", size = 112442483, sha256 = "4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9" },
   { url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main/small-decoder.int8.onnx", to = "{files}/speech-models/whisper-small/small-decoder.int8.onnx", size = 262226114, sha256 = "acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee" },

@@ -52,7 +52,16 @@ pub async fn get_manifest(State(app): State<Arc<App>>, Query(p): Query<Prefix>) 
 }
 
 #[derive(Deserialize)]
-pub struct Target { path: String, #[serde(default)] expect: String }
+pub struct Target { path: String, #[serde(default)] expect: String, #[serde(default)] from: String /* номер приславшей ноды */ }
+
+/// Запоминает файл приславшей ноды (None — удалён): иначе удалённый ею сразу после этого мы вернули бы как новый.
+fn remember(app: &App, from: &str, path: &str, sum: Option<String>) -> ApiResult<()> {
+    if from.is_empty() || from.len() > 32 || !from.bytes().all(|b| b.is_ascii_hexdigit()) { return Ok(()); }
+    let file = state_file(app, from);
+    let mut base: Manifest = config::read_json(&file);
+    match sum { Some(s) => base.insert(path.into(), s), None => base.remove(path) };
+    Ok(write_atomic(&file, &serde_json::to_vec(&base)?)?)
+}
 
 /// Меняем файл, только если он всё ещё такой, каким его видела другая сторона ("" — файла нет).
 fn check(full: &Path, expect: &str) -> ApiResult<()> {
@@ -66,6 +75,7 @@ pub async fn put_file(State(app): State<Arc<App>>, Query(t): Query<Target>, body
     let _lock = app.write_lock.lock().await;
     check(&full, &t.expect)?;
     write_atomic(&full, &body)?;
+    remember(&app, &t.from, &t.path, Some(hash(&body)))?;
     app.reindex.notify_one();
     Ok(Json(json!({ "ok": true })))
 }
@@ -76,6 +86,7 @@ pub async fn delete_file(State(app): State<Arc<App>>, Query(t): Query<Target>) -
     let _lock = app.write_lock.lock().await;
     check(&full, &t.expect)?;
     vault::to_trash(&app.data, &full)?;
+    remember(&app, &t.from, &t.path, None)?;
     app.reindex.notify_one();
     Ok(Json(json!({ "ok": true })))
 }
@@ -86,7 +97,8 @@ pub(crate) struct Peer<'a> { pub(crate) app: &'a App, pub(crate) url: String, pu
 
 impl Peer<'_> {
     pub(crate) fn request(&self, method: reqwest::Method, route: &str, query: &[(&str, &str)]) -> reqwest::RequestBuilder {
-        self.app.http.request(method, format!("{}{route}", self.url)).query(query)
+        let from = crate::swarm::load(self.app).map(|s| s.node).unwrap_or_default();
+        self.app.http.request(method, format!("{}{route}", self.url)).query(query).query(&[("from", from)])
             .bearer_auth(&self.token).header("x-mydia", "1").timeout(Duration::from_secs(600))
     }
     pub(crate) async fn send(&self, builder: reqwest::RequestBuilder) -> ApiResult<reqwest::Response> {

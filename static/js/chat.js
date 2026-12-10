@@ -163,7 +163,8 @@ async function send(event) {
   const answer = el('div', { class: 'message assistant' }, thought.node, body, waiting);
   const started = Date.now();
   const timer = setInterval(() => { seconds.textContent = Math.round((Date.now() - started) / 1000) + ' с'; }, 1000);
-  if (pending) pending.replaceWith(mine); else $('chat-messages').append(mine);
+  // В новом чате лента очищается строкой выше — тогда временного пузыря в ней уже нет.
+  if (pending?.isConnected) pending.replaceWith(mine); else $('chat-messages').append(mine);
   $('chat-messages').append(answer);
   $('chat-input').value = '';
   setExpanded(false);
@@ -173,7 +174,7 @@ async function send(event) {
   const view = streamView(body);
   const picked = provider();
   try {
-    const done = await stream('/api/chat', { path: chat.path, message, provider: picked.id, ...modelChoice(picked), use_search: process ? false : useSearch(), ...searchScope(), think: thinking(), process }, (e) => {
+    const done = await stream('/api/chat', { path: chat.path, message, provider: picked.id, ...modelChoice(picked), ...(await accessFields(picked)), use_search: process ? false : useSearch(), ...searchScope(), think: thinking(), process }, (e) => {
       if (e.t === 'delta') { waiting.hidden = true; view.push(e.text); }
       else if (e.t === 'think') { thought.node.hidden = false; thought.body.textContent += e.text; label.textContent = 'Думаю…'; follow(); }
       else if (e.t === 'status') { label.textContent = e.text; waiting.hidden = false; follow(); }
@@ -287,4 +288,4 @@ function initChat() {
   newChat();
 }
 
-views.chat = { show: async () => { await loadStatus(); fillModels(); await loadChats(); if (narrow() && !chat.path && !$('chat-input').value) showChatsHome(); } };
+views.chat = { show: async () => { await loadStatus(); fillModels(); await loadChats(); if (narrow() && !chat.path && !$('chat-input').value) showChatsHome(); window.MyDiaAndroid?.ready?.(); } };

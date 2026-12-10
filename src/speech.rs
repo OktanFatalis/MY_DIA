@@ -35,6 +35,7 @@ pub fn selected(app: &App, cfg: &Config) -> Option<String> {
 /// Переключает модель: прежняя выгружается, чтобы две не занимали память.
 pub async fn choose(app: &Arc<App>, id: Option<String>) -> ApiResult<()> {
     if status_of(app).since.is_some() { return Err(bad("дождитесь загрузки текущей модели")); }
+    crate::remote_speech::set(app, "").await?;
     let before = config(app);
     if selected(app, &before) == id { return Ok(()); }
     if let Some(s) = service(&before) {
@@ -81,6 +82,13 @@ fn expected(app: &App, cfg: &Config) -> f32 {
 }
 
 pub async fn status(State(app): State<Arc<App>>) -> Json<Value> {
+    // Распознаёт другое устройство: здесь нечего загружать.
+    if let Some((node, model)) = crate::remote_speech::chosen(&app) {
+        let name = crate::mesh::live(&app).nodes.get(&node).map(|n| n.name.clone()).unwrap_or_default();
+        let online = crate::mesh::base_url(&app, &node).is_some();
+        return Json(json!({ "mode": "remote", "state": if online { "ready" } else { "off" }, "controllable": false, "disabled": !online,
+            "error": "", "model": format!("{model} · {name}"), "remote": format!("{node}/{model}") }));
+    }
     let cfg = config(&app);
     let up = ready(&app, &cfg).await;
     let (loading, error) = { let s = status_of(&app); (s.since.map(|t| t.elapsed().as_secs_f32()), s.error.clone()) };
@@ -106,7 +114,7 @@ async fn load(app: &Arc<App>, cfg: &Config) -> Result<(), String> {
             models::start_service(app, cfg, s).await.map(|_| ())
         }
         // Полсекунды тишины заставляют процесс загрузить модель.
-        "daemon" => asr::recognize(app, voice::wav(&vec![0i16; 8000])).await.map(|_| ()),
+        "daemon" => asr::recognize(app, voice::wav(&vec![0i16; 8000]), "").await.map(|_| ()),
         _ => Err("эта модель запускается заново на каждую запись".into()),
     }
 }
@@ -124,7 +132,7 @@ pub async fn action(State(app): State<Arc<App>>, Json(a): Json<Action>) -> ApiRe
                 *status_of(&app) = Status { since: Some(Instant::now()), error: String::new() };
                 let job = app.clone();
                 tokio::spawn(async move {
-                    let Some(_open) = job.open_session().await else { status_of(&job).since = None; return };
+                    let Some(_open) = job.data_session().await else { status_of(&job).since = None; return };
                     let result = load(&job, &cfg).await;
                     let mut s = status_of(&job);
                     let took = s.since.take().map(|t| t.elapsed().as_secs_f32());

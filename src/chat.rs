@@ -1,9 +1,9 @@
 //! Чат: каждый диалог — .md в chats/. Ответ строится с поиском по базе и инструментами.
 use crate::{attach, config, context, docs, index, llm, models, stream, tools::{notes_dir, Tools}, util::{bad, not_found, now_human, stamp, write_atomic, ApiError, ApiResult}, vault, App};
-use axum::{extract::{Query, State}, http::StatusCode, response::Response, Json};
+use axum::{extract::{ConnectInfo, Query, State}, http::{HeaderMap, StatusCode}, response::Response, Json};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 
 #[derive(Serialize)]
 pub struct Message { pub role: &'static str, pub meta: String, pub text: String }
@@ -83,12 +83,19 @@ pub struct Send {
     /// «Обработать»: записи чата после последнего ответа модели уходят ей вместе с заданием.
     #[serde(default)]
     process: bool,
+    /// "computer" — harness получает файлы и команды этого компьютера (только когда пишут с него самого).
+    #[serde(default)]
+    access: String,
+    /// Пароль пространства того устройства — для доступа к нему отсюда.
+    #[serde(default)]
+    password: String,
 }
 
 struct Job { app: Arc<App>, cfg: config::Config, provider: config::Provider, key: Option<String>, req: Send, existing: String }
 
 /// Отвечает потоком; клиент может оборвать его в любой момент («Стоп»).
-pub async fn send(State(app): State<Arc<App>>, Json(mut req): Json<Send>) -> ApiResult<Response> {
+pub async fn send(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: HeaderMap, Json(mut req): Json<Send>) -> ApiResult<Response> {
+    if !crate::auth::is_local(peer, &headers) { req.access.clear(); }
     req.message = req.message.trim().to_string();
     if req.message.is_empty() { return Err(bad("пустое сообщение")); }
     let cfg = config::effective(&app.data);
@@ -105,7 +112,7 @@ pub async fn send(State(app): State<Arc<App>>, Json(mut req): Json<Send>) -> Api
     tokio::spawn(async move {
         // Данные нельзя запереть, пока идёт ответ.
         let app = job.app.clone();
-        let Some(_open) = app.open_session().await else { return };
+        let Some(_open) = app.data_session().await else { return };
         let sink = llm::Sink::new(tx.clone());
         if let Err(e) = answer(job, &sink).await {
             let _ = tx.send(json!({ "t": "error", "error": e.1 }));
@@ -130,8 +137,15 @@ async fn answer(job: Job, sink: &llm::Sink) -> ApiResult<()> {
     let mut sources = Vec::new();
     let mut problem = None;
     let local = req.use_search && !req.local_off;
-    let mut tools = Tools { app: app.clone(), can_read: local, bases: req.bases.clone(), actions: Vec::new(),
-        can_write: crate::tools::asks_to_write(&parts.text) };
+    // «Да, до 18:00» после просьбы или сделанного действия — это тоже просьба записать.
+    let said = |role: &str| history.iter().rev().find(|m| m.role == role).map(|m| m.text.as_str()).unwrap_or("");
+    let can_write = crate::tools::asks_to_write(&parts.text) || crate::tools::asks_to_write(said("user")) || said("assistant").contains("> ✓ ");
+    // Своя оболочка или оболочка другого устройства (peer:claude-code@нода).
+    let kind = if provider.kind == "peer" { provider.model.clone() } else { provider.kind.clone() };
+    let harness = crate::harness::is(&kind);
+    let session = if harness { crate::harness::session_of(&app.data, req.path.as_deref(), &provider.id) } else { String::new() };
+    let mut tools = Tools { app: app.clone(), can_read: local, bases: req.bases.clone(), actions: Vec::new(), can_write, calendar_only: false,
+        computer: harness && req.access == "computer", session, password: req.password.clone() };
     let work = async {
         let mut images = parts.images.iter().map(|p| attach::load(&app.vault(), p)).collect::<Result<Vec<_>, _>>().map_err(bad)?;
         let mut files = String::new();
@@ -168,7 +182,8 @@ async fn answer(job: Job, sink: &llm::Sink) -> ApiResult<()> {
         turns.push(llm::Turn { role: "user", text: prompt, images });
         models::ensure(&app, &cfg, &provider, Some(sink)).await.map_err(upstream)?;
         sink.status("Думаю…");
-        let writing = if tools.can_write { "\nПользователь просит что-то записать: вызови create_note, append_note или create_event и назови путь." } else { "" };
+        // У harness свои инструменты и своя инструкция: названия наших инструментов только сбивают его.
+        let writing = if tools.can_write && !harness { format!("\nЕсли пользователь просит что-то записать или изменить, сделай это инструментами и назови, что сделано.{}", crate::calendar_tools::hint()) } else { String::new() };
         let system = format!("{}{writing}\nСейчас {} ({}).", cfg.system_prompt.trim(), now_human(), chrono::Local::now().format("%A"));
         let request = llm::Request { cfg: &cfg, provider: &provider, key: key.as_deref(), system: &system, turns: &turns, think: req.think };
         match llm::run(&app.http, request, Some(&mut tools), Some(sink)).await {
@@ -194,10 +209,13 @@ async fn answer(job: Job, sink: &llm::Sink) -> ApiResult<()> {
         Some(Err(e)) => return Err(e),
         None => format!("{}\n\n_(остановлено)_", sink.partial().trim()).trim().to_string(),
     };
+    // Отметки «✓ сделано» ставит только нода: модель, подражая им, может «отчитаться» о несделанном.
+    reply = reply.lines().filter(|l| !l.starts_with("> ✓ ")).collect::<Vec<_>>().join("\n").trim_end().to_string();
     if !tools.actions.is_empty() { reply = format!("{reply}\n\n{}", tools.actions.iter().map(|a| format!("> ✓ {a}")).collect::<Vec<_>>().join("\n")); }
     let mut meta = format!("{} · {}", now_human(), if provider.model.is_empty() { &provider.name } else { &provider.model });
     if problem.is_some() { meta.push_str(" · другая нода не ответила"); }
     let path = save(&app, req.path.as_deref(), &req.message, &meta, &reply).await?;
+    if harness && !tools.session.is_empty() { crate::harness::remember_session(&app.data, &path, &provider.id, &tools.session); }
     let _ = sink.tx.send(json!({ "t": "done", "path": path, "reply": reply, "meta": meta, "sources": sources }));
     Ok(())
 }

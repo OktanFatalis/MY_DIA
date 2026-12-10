@@ -99,7 +99,6 @@ const gb = (bytes) => (bytes / 1e9).toFixed(2) + ' ГБ';
 
 function phoneBody() {
   const s = JSON.parse(window.MyDiaAndroid.modelsStatus());
-  const log = el('pre', { class: 'log', hidden: true });
   const complete = s.items.filter((i) => i.selected).every((i) => i.done === i.size);
   const row = (i) => {
     const text = i.done === i.size ? (i.running ? 'работает' : 'скачана') : gb(i.done) + ' / ' + gb(i.size);
@@ -117,8 +116,18 @@ function phoneBody() {
     radio.addEventListener('change', () => window.MyDiaAndroid.chooseModel(i.id));
     return el('div', { class: 'model-choice' }, el('label', { class: 'model-choice' }, radio, bar), power, trash);
   };
+  // «Зрение» — отдельный файл к чат-модели: с ним она принимает фото из чата.
+  const eye = (v) => {
+    const ready = v.done === v.size, owner = s.items.find((i) => i.id === v.chat);
+    return el('div', { class: 'model-choice vision-row', id: 'vision-' + v.chat },
+      el('span', { class: 'model-text grow' }, el('span', {}, v.title + ' · картинки'), el('small', {}, ready ? 'скачано: ' + owner.title.split(' · ')[0] + ' понимает фото' : v.done ? gb(v.done) + ' / ' + gb(v.size) : gb(v.size))),
+      !ready && !s.downloading ? textButton('download', 'Скачать', async () => { if (await allowDownload()) window.MyDiaAndroid.addVision(v.chat); }, { id: 'vision-get-' + v.chat }) : null,
+      v.done > 0 && !s.downloading ? iconButton('trash', 'Удалить с устройства', () => { window.MyDiaAndroid.deleteModel(v.id); toast('Удалено'); }, { class: 'danger', id: 'vision-trash-' + v.chat }) : null);
+  };
   return [
     ...s.items.map(row),
+    s.vision ? el('h3', {}, 'Распознавание картинок') : null,
+    ...(s.vision || []).map(eye),
     s.message ? el('div', { class: 'hint', id: 'model-message' }, s.message) : null,
     s.error ? el('div', { class: 'warn', id: 'model-error' }, s.error) : null,
     el('div', { class: 'row' },
@@ -130,24 +139,11 @@ function phoneBody() {
       s.downloading ? textButton('pause', 'Остановить', () => window.MyDiaAndroid.pauseDownload(), { id: 'model-pause' }) : null,
       !complete && !s.downloading ? textButton('folder', 'Из файла', () => window.MyDiaAndroid.importModel(), { id: 'model-import' }) : null,
       textButton('sync', 'Перезапустить', () => window.MyDiaAndroid.restartModels(), { id: 'model-restart' }),
-      textButton('list', 'Журнал', () => { log.textContent = window.MyDiaAndroid.log(); log.hidden = !log.hidden; phone.hold = !log.hidden; }, { id: 'model-log' })),
-    log,
+      textButton('list', 'Журнал', () => { modelsUi.logs.has('') ? modelsUi.logs.delete('') : modelsUi.logs.set('', window.MyDiaAndroid.log()); }, { id: 'model-log' })),
   ].filter(Boolean);
 }
 
-const phone = { timer: null, hold: false };
 
 /** Модели весят много: по мобильной сети — только после согласия. */
 const allowDownload = async () => (await api('/api/sync/auto')).network !== 'mobile'
   || askConfirm({ title: 'Мобильная сеть', text: 'Модели весят сотни мегабайт и больше. Всё равно скачивать?', ok: 'Скачать', icon: 'wifi' });
-function phoneCard() {
-  clearInterval(phone.timer);
-  phone.hold = false;
-  if (!window.MyDiaAndroid?.modelsStatus) return null;
-  const body = el('div', {}, phoneBody());
-  phone.timer = setInterval(() => {
-    if (!body.isConnected && state.view !== 'settings') return clearInterval(phone.timer);
-    if (!phone.hold) body.replaceChildren(...phoneBody());
-  }, 1000);
-  return section('phone-card', 'cpu', 'Модели на телефоне', body);
-}

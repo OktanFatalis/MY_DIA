@@ -24,7 +24,8 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS cache(hash TEXT, model TEXT, vec BLOB, PRIMARY KEY(hash, model));
          CREATE INDEX IF NOT EXISTS chunks_hash ON chunks(hash);
-         CREATE TABLE IF NOT EXISTS engines(base TEXT PRIMARY KEY, model TEXT);",
+         CREATE TABLE IF NOT EXISTS engines(base TEXT PRIMARY KEY, model TEXT);
+         UPDATE chunks SET base='calendar' WHERE base='notes' AND path LIKE 'notes/Календарь/%';",
     )?;
     Ok(db)
 }
@@ -226,12 +227,12 @@ async fn embed_batch(app: &Arc<App>) -> usize {
 pub async fn background(app: Arc<App>) {
     loop {
         // Запертые данные не трогаем. Блокировку берём на каждый шаг, чтобы не мешать запиранию.
-        if let Some(_open) = app.open_session().await {
+        if let Some(_open) = app.data_session().await {
             if let Err(e) = embed::sync_table(&app) { eprintln!("индекс: {e}"); }
             if let Err(e) = rescan(&app).await { eprintln!("индекс: {}", e.1); }
         }
         while !app.paused.load(std::sync::atomic::Ordering::Relaxed) {
-            let Some(_open) = app.open_session().await else { break };
+            let Some(_open) = app.data_session().await else { break };
             if embed_batch(&app).await == 0 { break; }
         }
         let pause = Duration::from_secs(config::load().index_interval_secs.max(1));

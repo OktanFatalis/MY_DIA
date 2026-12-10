@@ -34,6 +34,7 @@ pub async fn stop_service(app: &App, service: &Service) -> Result<String, String
 
 /// Если у модели есть свой сервер и он не запущен — запускаем.
 pub async fn ensure(app: &App, cfg: &Config, provider: &Provider, sink: Option<&llm::Sink>) -> Result<(), String> {
+    let provider = crate::harness::backend(cfg, provider);
     let Some(service) = cfg.services.iter().find(|s| s.id == provider.service) else { return Ok(()) };
     if up(app, &service.health).await { return Ok(()); }
     if let Some(s) = sink { s.status(&format!("Запускаю: {}…", service.name)); }
@@ -93,14 +94,10 @@ pub fn resolve(app: &App, cfg: &Config, id: &str) -> ApiResult<(Provider, Option
 
 // --- сторона ноутбука: маршруты на порту синхронизации ---
 
-/// Чужой ноде доступны только локальные модели и Claude Code (без доступа к файлам).
-fn shareable(p: &Provider) -> bool { p.kind == "claude-code" || (p.kind == "openai" && !p.cloud) }
+/// Чужой ноде доступны только локальные модели и harness (без доступа к файлам).
+fn shareable(p: &Provider) -> bool { crate::harness::is(&p.kind) || (p.kind == "openai" && !p.cloud) }
 
-pub async fn shared_list(State(app): State<Arc<App>>) -> Json<Vec<Value>> {
-    let cfg = config::effective(&app.data);
-    Json(cfg.providers.iter().filter(|p| shareable(p))
-        .map(|p| json!({ "id": p.id, "name": p.name, "cloud": p.cloud, "models": p.models, "efforts": p.efforts })).collect())
-}
+pub async fn shared_list(State(app): State<Arc<App>>) -> Json<Vec<Value>> { Json(crate::devices::shared(&app).await) }
 
 fn upstream(e: String) -> ApiError { ApiError(StatusCode::BAD_GATEWAY, e) }
 
@@ -124,17 +121,19 @@ pub async fn shared_chat(State(app): State<Arc<App>>, Json(mut body): Json<Value
     let wish = body.as_object_mut().and_then(|b| b.remove("mydia")).unwrap_or_default();
     provider.apply(wish["model"].as_str().unwrap_or(""), wish["effort"].as_str().unwrap_or(""));
     ensure(&app, &cfg, &provider, None).await.map_err(upstream)?;
-    if provider.kind == "claude-code" {
+    if crate::harness::is(&provider.kind) {
         let turns: Vec<llm::Turn> = body["messages"].as_array().into_iter().flatten().filter_map(|m| {
             let role = match m["role"].as_str()? { "assistant" => "assistant", "user" => "user", _ => return None };
             read_turn(role, &m["content"])
         }).collect();
         let system = body["messages"][0]["content"].as_str().unwrap_or("").to_string();
         if turns.is_empty() { return Err(bad("пустой запрос")); }
+        if body["stream"] == true { return crate::harness::share::chat(app.clone(), cfg, provider, system, turns, wish).await; }
         let request = llm::Request { cfg: &cfg, provider: &provider, key: None, system: &system, turns: &turns, think: false };
         let text = llm::run(&app.http, request, None, None).await.map_err(upstream)?;
         return Ok(Json(json!({ "choices": [{ "message": { "role": "assistant", "content": text } }] })).into_response());
     }
+    let working = crate::devices::busy(&provider.id);
     body["model"] = json!(provider.model);
     let key = secrets(&app).keys.get(&id).cloned();
     let mut builder = app.http.post(format!("{}/chat/completions", provider.url.trim_end_matches('/')));
@@ -142,8 +141,8 @@ pub async fn shared_chat(State(app): State<Arc<App>>, Json(mut body): Json<Value
     let res = llm::send(builder, &body, cfg.llm_timeout_secs).await.map_err(upstream)?;
     let kind = res.headers().get(header::CONTENT_TYPE).cloned();
     // Поток передаём как есть: обрыв со стороны телефона остановит и генерацию.
-    let stream = futures_util::stream::unfold(res, |mut r| async move {
-        match r.chunk().await { Ok(Some(b)) => Some((Ok::<_, std::io::Error>(b), r)), _ => None }
+    let stream = futures_util::stream::unfold((res, working), |(mut r, working)| async move {
+        match r.chunk().await { Ok(Some(b)) => Some((Ok::<_, std::io::Error>(b), (r, working))), _ => None }
     });
     let mut out = Body::from_stream(stream).into_response();
     if let Some(k) = kind { out.headers_mut().insert(header::CONTENT_TYPE, k); }

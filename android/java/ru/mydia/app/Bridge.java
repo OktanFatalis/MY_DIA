@@ -23,6 +23,30 @@ final class Bridge {
         });
     }
 
+    /** Голосовая запись: экран не гаснет, а если его выключили кнопкой — запись идёт дальше (RecordService). */
+    @JavascriptInterface public void recording(boolean on) {
+        app.runOnUiThread(() -> {
+            android.content.Intent service = new android.content.Intent(app, RecordService.class);
+            if (on) {
+                app.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                app.startForegroundService(service);
+            } else {
+                app.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                app.stopService(service);
+            }
+        });
+    }
+
+    /** Вход по отпечатку (Fingerprint.java). */
+    @JavascriptInterface public boolean fingerprintAvailable() { return Fingerprint.available(app); }
+    @JavascriptInterface public boolean fingerprintSaved() { return Fingerprint.saved(app); }
+    @JavascriptInterface public void fingerprintForget() { Fingerprint.forget(app); }
+    @JavascriptInterface public void fingerprintSave(String password) { app.fingerprint(password); }
+    @JavascriptInterface public void fingerprintLoad() { app.fingerprint(null); }
+
+    /** Страница показала список чатов. */
+    @JavascriptInterface public void ready() { NodeService.shown = true; MainActivity.mark("чаты показаны"); }
+
     /** Галерея телефона для меню «+» в чате. */
     @JavascriptInterface public boolean galleryAllowed() { return Gallery.allowed(app); }
     @JavascriptInterface public void askGallery() { app.runOnUiThread(app::askGallery); }
@@ -72,6 +96,12 @@ final class Bridge {
         try {
             JSONArray items = new JSONArray();
             Models.Model chosen = Models.chat(app);
+            JSONArray vision = new JSONArray();
+            for (Models.Model m : Models.CHATS) {
+                Models.Model v = Models.visionOf(m);
+                vision.put(new JSONObject().put("id", v.id).put("chat", m.id).put("title", v.title).put("size", v.size)
+                    .put("done", Models.done(app, v)).put("wanted", Models.wantsVision(app, m)));
+            }
             Models.Model[] every = {Models.EMBEDDING, Models.CHATS[0], Models.CHATS[1], Models.CHATS[2]};
             for (Models.Model m : every) {
                 boolean embedding = m == Models.EMBEDDING;
@@ -85,7 +115,7 @@ final class Bridge {
             for (Process p : new Process[] {NodeService.chat, NodeService.embed}) {
                 if (p != null && !p.isAlive()) error = "Модель остановилась (код " + p.exitValue() + "), откройте журнал";
             }
-            return new JSONObject().put("items", items).put("downloading", Models.busy)
+            return new JSONObject().put("items", items).put("vision", vision).put("downloading", Models.busy)
                 .put("message", Models.message.isEmpty() ? NodeService.status : Models.message).put("error", error).toString();
         } catch (Exception e) {
             return "{\"items\":[],\"error\":\"" + e.getClass().getSimpleName() + "\"}";
@@ -98,6 +128,15 @@ final class Bridge {
         if (!"chat".equals(what) && !"embed".equals(what)) return;
         Models.power(app, what, on);
         app.service("restart");
+    }
+    /** «Зрение» для чат-модели: выбирает её и качает всё недостающее. */
+    @JavascriptInterface public void addVision(String chat) {
+        for (Models.Model m : Models.CHATS) {
+            if (!m.id.equals(chat)) continue;
+            Models.wantVision(app, m, true);
+            Models.choose(app, chat);
+            app.service("download");
+        }
     }
     @JavascriptInterface public void downloadModels() { app.service("download"); }
     @JavascriptInterface public void pauseDownload() { app.service("pause"); }

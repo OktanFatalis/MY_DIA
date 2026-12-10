@@ -26,12 +26,16 @@ pub fn text_calls(content: &str) -> Vec<(String, String, String)> {
 }
 
 #[derive(Default)]
-pub struct Reply { pub content: String, shown: usize, pub calls: Vec<(String, String, String)> }
+pub struct Reply { pub content: String, shown: usize, pub calls: Vec<(String, String, String)>,
+    /// От harness другого устройства: что он сделал и номер его сеанса.
+    actions: Vec<String>, session: String }
 
 impl Reply {
     /// Разбирает один кусок потока и показывает новый видимый текст.
     pub fn feed(&mut self, chunk: &Value, sink: Option<&Sink>) {
         let delta = &chunk["choices"][0]["delta"];
+        self.actions.extend(chunk["mydia_actions"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)));
+        if let Some(id) = chunk["mydia_session"].as_str() { self.session = id.into(); }
         if let Some(t) = delta["reasoning_content"].as_str().or_else(|| delta["reasoning"].as_str()) {
             if let Some(s) = sink { if !t.is_empty() { s.think(t); } }
         }
@@ -109,7 +113,18 @@ pub async fn run(http: &reqwest::Client, req: Request<'_>, mut tools: Option<&mu
             "chat_template_kwargs": { "enable_thinking": req.think, "reasoning_effort": if req.think { "high" } else { "off" } } });
         if !req.think { body["reasoning_effort"] = json!("none"); }
         // Другой ноде передаём выбранные модель и глубину рассуждений Claude Code.
-        if req.provider.kind == "peer" { body["mydia"] = json!({ "model": req.provider.choice, "effort": req.provider.effort }); }
+        if req.provider.kind == "peer" {
+            body["mydia"] = json!({ "model": req.provider.choice, "effort": req.provider.effort });
+            if let Some(t) = tools.as_deref() {
+                body["mydia"]["session"] = json!(t.session);
+                if t.computer {
+                    // Пароль и вывод команд не должны идти через посредника.
+                    if req.provider.url.contains("/api/mesh/via/") { return Err("нет прямой связи с компьютером — нужны одна сеть Wi-Fi или VPN".into()); }
+                    body["mydia"]["access"] = json!("computer");
+                    body["mydia"]["password"] = json!(t.password);
+                }
+            }
+        }
         if let Some(t) = tools.as_deref() {
             if round < req.cfg.tool_rounds {
                 body["tools"] = t.specs().iter().map(|s| json!({ "type": "function", "function": {
@@ -120,6 +135,10 @@ pub async fn run(http: &reqwest::Client, req: Request<'_>, mut tools: Option<&mu
         if let Some(k) = req.key { builder = builder.bearer_auth(k); }
         let response = send(builder, &body, req.cfg.llm_timeout_secs).await.map_err(|e| explain(e, pictures))?;
         let mut reply = read(response, sink).await?;
+        if let Some(t) = tools.as_deref_mut().filter(|_| !reply.session.is_empty()) {
+            t.session = std::mem::take(&mut reply.session);
+            t.actions.append(&mut reply.actions);
+        }
         if reply.calls.is_empty() && reply.content.contains("<tool_call>") {
             reply.calls = text_calls(&reply.content);
             reply.content = reply.content.split("<tool_call>").next().unwrap_or("").to_string();

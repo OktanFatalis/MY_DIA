@@ -14,7 +14,7 @@ pub fn enabled(app: &App) -> bool { !secrets(app).lock_hash.is_empty() }
 pub fn closed(app: &App) -> bool { app.gate.load(Ordering::Relaxed) }
 
 /// После запуска вход закрыт, если пароль задан.
-pub fn reset(app: &App) { app.gate.store(enabled(app), Ordering::Relaxed); }
+pub fn reset(app: &App) { app.gate.store(enabled(app) && !crate::spaces::trusted(), Ordering::Relaxed); }
 
 fn salt() -> ApiResult<SaltString> {
     let mut bytes = [0u8; 16];
@@ -22,9 +22,11 @@ fn salt() -> ApiResult<SaltString> {
     SaltString::encode_b64(&bytes).map_err(|e| bad(e.to_string()))
 }
 
-async fn verify(app: &App, password: &str) -> ApiResult<()> {
+async fn verify(app: &App, password: &str) -> ApiResult<()> { check(secrets(app).lock_hash, password).await }
+
+/// Сверяет пароль с хешем; неудачная попытка задерживает следующую.
+pub async fn check(hash: String, password: &str) -> ApiResult<()> {
     let _one = ATTEMPTS.lock().await;
-    let hash = secrets(app).lock_hash;
     let given = password.to_string();
     let ok = tokio::task::spawn_blocking(move || PasswordHash::new(&hash).is_ok_and(|h| Argon2::default().verify_password(given.as_bytes(), &h).is_ok())).await?;
     if !ok {
@@ -41,15 +43,12 @@ pub async fn unlock(app: &App, password: &str) -> ApiResult<()> {
     Ok(())
 }
 
-pub fn lock(app: &App) { if enabled(app) { app.gate.store(true, Ordering::Relaxed); } }
+pub fn lock(app: &App) { if enabled(app) && !crate::spaces::trusted() { app.gate.store(true, Ordering::Relaxed); } }
 
 pub async fn enable(app: &App, password: &str) -> ApiResult<()> {
     if password.chars().count() < MIN { return Err(bad(format!("пароль — не короче {MIN} символов"))); }
     if enabled(app) { return Err(bad("пароль уже задан")); }
-    let given = password.to_string();
-    let hash = tokio::task::spawn_blocking(move || -> ApiResult<String> {
-        Argon2::default().hash_password(given.as_bytes(), &salt()?).map(|h| h.to_string()).map_err(|e| bad(e.to_string()))
-    }).await??;
+    let hash = make_hash(password).await?;
     let _lock = app.write_lock.lock().await;
     let mut s = secrets(app);
     s.lock_hash = hash;
@@ -57,14 +56,11 @@ pub async fn enable(app: &App, password: &str) -> ApiResult<()> {
     Ok(())
 }
 
-pub async fn disable(app: &App, password: &str) -> ApiResult<()> {
-    verify(app, password).await?;
-    let _lock = app.write_lock.lock().await;
-    let mut s = secrets(app);
-    s.lock_hash.clear();
-    config::save_secrets(&app.data, &s)?;
-    app.gate.store(false, Ordering::Relaxed);
-    Ok(())
+pub async fn make_hash(password: &str) -> ApiResult<String> {
+    let given = password.to_string();
+    tokio::task::spawn_blocking(move || -> ApiResult<String> {
+        Argon2::default().hash_password(given.as_bytes(), &salt()?).map(|h| h.to_string()).map_err(|e| bad(e.to_string()))
+    }).await?
 }
 
 #[cfg(test)]

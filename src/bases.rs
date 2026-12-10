@@ -16,7 +16,7 @@ fn counts(app: &App, scope: &str, model: &str) -> ApiResult<(i64, i64, String)> 
 
 pub async fn list(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Value>>> {
     let model = config::load().embeddings.model;
-    let mut scopes = vec![("notes".to_string(), "Заметки".to_string()), ("archive".into(), "Архив".into()), ("chats".into(), "Чаты ИИ".into())];
+    let mut scopes = vec![("notes".to_string(), "Заметки".to_string()), ("calendar".into(), "Календарь".into()), ("archive".into(), "Архив".into()), ("chats".into(), "Чаты ИИ".into())];
     let mut own: Vec<String> = std::fs::read_dir(app.vault().join("bases"))?.flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| !n.starts_with('.')).collect();

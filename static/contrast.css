@@ -1,0 +1,10 @@
+/* Обои ленты: цветной фон с рисунком, на нём пузыри читаются отдельно. */
+:root { --chat-wall: url(/wallpaper.svg), linear-gradient(160deg, #7fb2a3 0%, #a9c58c 48%, #7fa6c9 100%); --bubble-in: #ffffff; --bubble-out: #d6f5c8; --bubble-shadow: 0 1px 2px #0b254033, 0 0 0 1px #0b254014; }
+:root[data-theme="dark"] { --chat-wall: url(/wallpaper-dark.svg), linear-gradient(160deg, #16335c 0%, #124a45 50%, #36235a 100%); --bubble-in: #1b1e25; --bubble-out: #2563a8; --bubble-shadow: 0 1px 2px #000a, 0 0 0 1px #ffffff12; }
+#view-chat { background: var(--chat-wall); }
+#view-chat .view-header { background: var(--bg); border-bottom: 1px solid var(--line); }
+.message.assistant { background: var(--bubble-in); box-shadow: var(--bubble-shadow); }
+.message.user, body.notes-chat .message.user, :root[data-theme="dark"] body.notes-chat .message.user { background: var(--bubble-out); box-shadow: var(--bubble-shadow); }
+.message .message-time { color: color-mix(in srgb, var(--text) 55%, transparent); }
+.date-chip button { background: var(--bubble-in); box-shadow: var(--bubble-shadow); }
+.greeting { background: var(--bubble-in); border-radius: 16px; padding: 18px 20px; box-shadow: var(--bubble-shadow); }

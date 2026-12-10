@@ -1,5 +1,5 @@
-//! Инструменты ИИ. Писать можно только в notes/, перезаписи и удаления нет.
-use crate::{calendar, index, search, util::{stamp, write_atomic, ApiError}, vault, App};
+//! Инструменты ИИ. Писать можно только в notes/; заметки не перезаписываются, события календаря можно менять и удалять (в корзину).
+use crate::{calendar_tools, index, search, util::{stamp, write_atomic, ApiError}, vault, App};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -12,6 +12,13 @@ pub struct Tools {
     pub bases: Vec<String>,
     /// Разрешено ли менять заметки и календарь: только когда пользователь об этом просит.
     pub can_write: bool,
+    /// Команда из календаря: только его инструменты.
+    pub calendar_only: bool,
+    /// Harness с доступом «Компьютер» и номер его сеанса (чтобы продолжать, а не пересказывать).
+    pub computer: bool,
+    pub session: String,
+    /// Пароль пространства другого устройства, когда доступ нужен там.
+    pub password: String,
     /// Что ИИ изменил — показывается пользователю.
     pub actions: Vec<String>,
 }
@@ -26,7 +33,8 @@ fn err(e: ApiError) -> String { e.1 }
 
 /// Папку от модели приводим к виду notes/...
 pub fn asks_to_write(message: &str) -> bool {
-    const WORDS: [&str; 17] = ["сохран", "запиш", "запис", "добав", "созда", "заметк", "допиш", "внеси", "занеси", "календар", "заплан", "напомн", "событи", "save", "note", "remind", "event"];
+    const WORDS: [&str; 34] = ["сохран", "запиш", "запис", "добав", "созда", "заметк", "допиш", "внеси", "занеси", "календар", "заплан", "напомн", "событи", "save", "note", "remind", "event",
+        "перенес", "перемест", "перенос", "измени", "поменя", "сдвин", "продли", "удали", "убери", "отмени", "постав", "занят", "урок", "встреч", "move", "delete", "schedul"];
     let lower = message.to_lowercase();
     WORDS.iter().any(|w| lower.contains(w))
 }
@@ -44,17 +52,19 @@ impl Tools {
             Spec { name: "create_note", description: "Создать новую заметку. Существующие файлы не перезаписываются.",
                 schema: object(&[("folder", "Папка внутри notes, например «Идеи». Пустая строка — корень."),
                     ("title", "Название заметки"), ("content", "Текст в Markdown")]) },
+            Spec { name: "move_note", description: "Переместить или переименовать заметку внутри notes/. Для событий календаря не годится — у них update_event и move_day.",
+                schema: object(&[("path", "Путь заметки из поиска или read_note"), ("folder", "Новая папка внутри notes"), ("title", "Новое название; то же, если не меняется")]) },
             Spec { name: "append_note", description: "Дописать текст в конец существующей заметки из notes/.",
                 schema: object(&[("path", "Путь вида notes/Папка/Название.md"), ("content", "Что дописать")]) },
         ];
         v.extend(writing);
-        v.push(Spec { name: "create_event", description: "Добавить событие в календарь пользователя.",
-            schema: object(&[("date", "Дата ГГГГ-ММ-ДД"), ("time", "Время ЧЧ:ММ или пустая строка"), ("title", "Название"), ("text", "Подробности или пустая строка")]) });
+        v.extend(calendar_tools::writing_specs());
+        if self.calendar_only { v.retain(|s| s.name == "list_events" || calendar_tools::WRITING.contains(&s.name)); }
         // Маленькие модели охотно «сохраняют» всё подряд, поэтому без просьбы запись не предлагаем.
         if !self.can_write { v.retain(|s| s.name == "list_folders"); }
+        // Чтобы изменить событие, его надо сначала увидеть — даже с выключенным поиском.
+        if self.can_read || self.can_write { v.push(calendar_tools::list_spec()); }
         if self.can_read {
-            v.push(Spec { name: "list_events", description: "События календаря за период.",
-                schema: object(&[("from", "Начало ГГГГ-ММ-ДД"), ("to", "Конец ГГГГ-ММ-ДД")]) });
             v.push(Spec { name: "search_notes", description: "Поиск по базе знаний пользователя.", schema: object(&[("query", "Что искать")]) });
             v.push(Spec { name: "read_note", description: "Прочитать заметку целиком.", schema: object(&[("path", "Путь из результатов поиска")]) });
         }
@@ -62,7 +72,7 @@ impl Tools {
     }
 
     pub async fn call(&mut self, name: &str, input: &Value) -> Result<String, String> {
-        if !self.can_write && ["create_note", "append_note", "create_event"].contains(&name) {
+        if !self.can_write && (["create_note", "append_note", "move_note"].contains(&name) || calendar_tools::WRITING.contains(&name)) {
             return Err("пользователь не просил ничего сохранять".into());
         }
         let arg = |k: &str| input[k].as_str().ok_or_else(|| format!("нет параметра {k}"));
@@ -98,17 +108,26 @@ impl Tools {
                 self.actions.push(format!("Дополнена заметка {path}"));
                 Ok(format!("Дописано в {path}"))
             }
-            "create_event" => {
-                let event = calendar::New { date: arg("date")?.into(), time: input["time"].as_str().unwrap_or("").into(),
-                    title: arg("title")?.into(), text: input["text"].as_str().unwrap_or("").into() };
-                let rel = calendar::create(&self.app, event).await.map_err(err)?;
-                self.actions.push(format!("Событие добавлено: {rel}"));
-                Ok(format!("Добавлено: {rel}"))
+            "move_note" => {
+                let path = arg("path")?;
+                if vault::base_of(path) != "notes" || !path.ends_with(".md") { return Err("перемещать можно только .md внутри notes/".into()); }
+                if vault::scope_of(path) == "calendar" { return Err("это событие календаря: используй update_event или move_day".into()); }
+                let title = input["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or_else(|| index::title_of(path));
+                let dir = notes_dir(input["folder"].as_str().unwrap_or(""));
+                let _lock = self.app.write_lock.lock().await;
+                let from = vault::resolve_writable(&root, path).map_err(err)?;
+                if !from.is_file() { return Err("заметка не найдена".into()); }
+                let (rel, to) = vault::free_path(&root, &dir, &vault::safe_name(title.trim_end_matches(".md")), ".md").map_err(err)?;
+                if let Some(parent) = to.parent() { std::fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
+                std::fs::rename(from, to).map_err(|e| e.to_string())?;
+                self.app.reindex.notify_one();
+                self.actions.push(format!("Заметка перемещена: {path} → {rel}"));
+                Ok(format!("Перемещено в {rel}"))
             }
-            "list_events" if self.can_read => {
-                let events = calendar::list(&self.app, arg("from")?, arg("to")?);
-                if events.is_empty() { return Ok("Событий нет".into()); }
-                Ok(events.iter().map(|e| format!("{} {} {} [{}]", e.date, e.time, e.title, e.path)).collect::<Vec<_>>().join("\n"))
+            "list_events" | "create_event" | "update_event" | "delete_event" | "move_day" if self.can_read || self.can_write => {
+                let (reply, action) = calendar_tools::call(&self.app, name, input).await?;
+                self.actions.extend(action);
+                Ok(reply)
             }
             "search_notes" if self.can_read => {
                 index::rescan(&self.app).await.map_err(err)?;

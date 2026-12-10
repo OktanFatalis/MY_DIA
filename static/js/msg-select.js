@@ -16,6 +16,7 @@ function stopPick() {
 }
 
 function toggleMsgPick(node) {
+  getSelection().removeAllRanges();
   node.classList.toggle('picked');
   navigator.vibrate?.(8);
   if (!pickedNodes().length && !msgPick.manual) return stopPick();
@@ -171,8 +172,11 @@ function initMsgSelect() {
     if (e.target.closest('.message, .date-chip, .greeting, button, a')) return null;
     return [...box.querySelectorAll('.message[data-index]')].find((m) => { const r = m.getBoundingClientRect(); return e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4; }) || null;
   };
-  const target = (e) => (e.target.closest('a:not(.file-card), button, audio, input, video[controls]') ? null : e.target.closest('.message[data-index]') || rowAt(e));
-  onHold(box, (e) => !!target(e), (e) => { const n = target(e); if (n && !n.classList.contains('picked')) toggleMsgPick(n); }, 420);
+  // На самом тексте долгое нажатие и правая кнопка — это выделение и «Копировать», а не выбор сообщения.
+  const onText = (e) => !document.body.classList.contains('msg-picking') && !!e.target.closest('.message > :not(.message-time, .sources)')
+    && !e.target.closest('.album, img, .player, .video-card, .file-card, .file-chip, .board-card, .pdf-card, .geo-card');
+  const target = (e) => (e.target.closest('a:not(.file-card), button, audio, input, video[controls]') || onText(e) ? null : e.target.closest('.message[data-index]') || rowAt(e));
+  onHold(box, (e) => !!target(e), (x, y, e) => { const n = target(e); if (n && !n.classList.contains('picked')) toggleMsgPick(n); }, 420);
   // На телефоне долгое нажатие приходит как contextmenu — выбираем сообщение по нему.
   box.addEventListener('contextmenu', (e) => {
     const n = target(e);

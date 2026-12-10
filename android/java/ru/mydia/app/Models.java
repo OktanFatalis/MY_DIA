@@ -13,10 +13,12 @@ import java.security.MessageDigest;
 /** Модели телефона: загрузка с докачкой и проверкой суммы или копирование из файла. Всё состояние видно в настройках. */
 final class Models {
     static final class Model {
-        final String id, title, repo, name, sha256;
+        final String id, title, repo, name, remote, sha256;
         final long size;
-        Model(String id, String title, String repo, String name, long size, String sha256) {
-            this.id = id; this.title = title; this.repo = repo; this.name = name; this.size = size; this.sha256 = sha256;
+        Model(String id, String title, String repo, String name, long size, String sha256) { this(id, title, repo, name, name, size, sha256); }
+        /** remote — имя файла в репозитории, name — на телефоне (у всех «зрений» в репозиториях имя одно). */
+        Model(String id, String title, String repo, String name, String remote, long size, String sha256) {
+            this.id = id; this.title = title; this.repo = repo; this.name = name; this.remote = remote; this.size = size; this.sha256 = sha256;
         }
     }
 
@@ -29,6 +31,38 @@ final class Models {
         new Model("smart", "Qwen3.5-4B · умная, медленная", "unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", 2740937888L,
             "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"),
     };
+    /** «Зрение» чат-моделей (в том же порядке): с ним модель принимает картинки. */
+    static final Model[] VISION = {
+        vision("fast", "0.8B", 204987232L, "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453"),
+        vision("balanced", "2B", 668227264L, "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"),
+        vision("smart", "4B", 672423616L, "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864"),
+    };
+    private static Model vision(String chat, String size, long bytes, String sha256) {
+        return new Model(chat + "-vision", "Зрение Qwen3.5-" + size, "unsloth/Qwen3.5-" + size + "-GGUF",
+            "mmproj-Qwen3.5-" + size + "-F16.gguf", "mmproj-F16.gguf", bytes, sha256);
+    }
+    static Model visionOf(Model chat) {
+        for (int i = 0; i < CHATS.length; i++) if (CHATS[i] == chat) return VISION[i];
+        return VISION[0];
+    }
+    static Model[] every() { return new Model[] {EMBEDDING, CHATS[0], CHATS[1], CHATS[2], VISION[0], VISION[1], VISION[2]}; }
+    /** Распознавание картинок качается вместе с языковой моделью (пока его не удалили). */
+    static boolean wantsVision(Context c, Model chat) { return c.getSharedPreferences("models", 0).getBoolean("vision_" + chat.id, true); }
+    static void wantVision(Context c, Model chat, boolean on) { c.getSharedPreferences("models", 0).edit().putBoolean("vision_" + chat.id, on).apply(); }
+
+    /** Для ноды: какие чат-модели скачаны — чтобы показать их в списке устройств. */
+    static void publish(Context c) {
+        try {
+            org.json.JSONArray list = new org.json.JSONArray();
+            Model chosen = chat(c);
+            for (Model m : CHATS) if (ready(c, m)) list.put(new org.json.JSONObject().put("id", m.id).put("title", m.title)
+                .put("selected", m == chosen).put("vision", ready(c, visionOf(m))));
+            java.nio.file.Files.write(new File(c.getFilesDir(), "phone-models.json").toPath(), list.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            android.util.Log.e("mydia", "phone-models", e);
+        }
+    }
+
     /** Та же модель эмбеддингов, что и на ноутбуке. */
     static final Model EMBEDDING = new Model("embed", "Qwen3-Embedding · поиск", "Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", 639150592L,
         "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439");
@@ -44,11 +78,15 @@ final class Models {
     static void choose(Context c, String id) { c.getSharedPreferences("models", 0).edit().putString("chat", id).apply(); }
     static boolean off(Context c, String what) { return c.getSharedPreferences("models", 0).getBoolean("off_" + what, false); }
     static void power(Context c, String what, boolean on) { c.getSharedPreferences("models", 0).edit().putBoolean("off_" + what, !on).apply(); }
-    static Model[] wanted(Context c) { return new Model[] {EMBEDDING, chat(c)}; }
+    static Model[] wanted(Context c) {
+        Model chat = chat(c);
+        return wantsVision(c, chat) ? new Model[] {EMBEDDING, chat, visionOf(chat)} : new Model[] {EMBEDDING, chat};
+    }
 
     static boolean delete(Context c, String id) {
-        for (Model m : new Model[] {EMBEDDING, CHATS[0], CHATS[1], CHATS[2]}) {
+        for (Model m : every()) {
             if (!m.id.equals(id)) continue;
+            for (Model chat : CHATS) if (visionOf(chat) == m) wantVision(c, chat, false);
             boolean full = file(c, m).delete(), half = part(c, m).delete();
             error = "";
             message = "";
@@ -101,7 +139,7 @@ final class Models {
 
     private static void receive(Model m, File part) throws IOException {
         long done = part.length();
-        HttpURLConnection http = (HttpURLConnection) new URL("https://huggingface.co/" + m.repo + "/resolve/main/" + m.name).openConnection();
+        HttpURLConnection http = (HttpURLConnection) new URL("https://huggingface.co/" + m.repo + "/resolve/main/" + m.remote).openConnection();
         http.setConnectTimeout(20000);
         http.setReadTimeout(40000);
         if (done > 0) http.setRequestProperty("Range", "bytes=" + done + "-");
@@ -154,8 +192,7 @@ final class Models {
                 total += n;
                 message = "Копирую файл: " + total / 1000000 + " МБ";
             }
-            Model[] every = {EMBEDDING, CHATS[0], CHATS[1], CHATS[2]};
-            for (Model m : every) {
+            for (Model m : every()) {
                 if (m.size == total) {
                     file(c, m).getParentFile().mkdirs();
                     accept(c, m, temp);

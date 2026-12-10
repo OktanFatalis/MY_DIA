@@ -69,7 +69,9 @@ function captureContext(stream) {
 }
 
 /** Запись до нажатия «Готово». Возвращает null при отмене. */
-async function record({ keep, title, choose = false }) {
+const record = (options) => guarded(() => capture(options));
+
+async function capture({ keep, title, choose = false }) {
   if (voice.active) return null;
   if (!navigator.mediaDevices) throw new Error('Микрофон доступен только по https или на localhost');
   voice.active = true;
@@ -77,6 +79,7 @@ async function record({ keep, title, choose = false }) {
   let stream, context, live, tap, recorder, timer;
   const everything = [], parts = [];
   const release = () => {
+    keepScreen(false);
     clearInterval(timer);
     if (tap) tap.port.onmessage = null;
     stream?.getTracks().forEach((t) => t.stop());
@@ -91,9 +94,11 @@ async function record({ keep, title, choose = false }) {
     await context.audioWorklet.addModule('/js/pcm-worklet.js');
     await context.resume();
     openRecorder(title, settings.live, choose);
+    keepScreen(true);
     live = liveTranscriber(context.sampleRate, settings.live ? showLive : () => {});
     tap = new AudioWorkletNode(context, 'pcm-tap', { numberOfOutputs: 0 });
-    tap.port.onmessage = (e) => { if (keep) everything.push(e.data); recorderUi.level = Math.max(recorderUi.level, loudness(e.data)); live.push(e.data); };
+    // Отсчёты копим, только если из них будет файл: 10 минут — это сотня мегабайт памяти.
+    tap.port.onmessage = (e) => { if (keep && settings.format !== 'opus') everything.push(e.data); recorderUi.level = Math.max(recorderUi.level, loudness(e.data)); live.push(e.data); };
     context.createMediaStreamSource(stream).connect(tap);
     if (keep && settings.format === 'opus') {
       recorder = new MediaRecorder(stream, { audioBitsPerSecond: settings.bitrate });
@@ -149,7 +154,9 @@ function putDictated(result) {
 }
 
 /** Аудиозаметка: сохраняется оригинал, расшифровка и время каждого слова. */
-async function voiceNote() {
+const voiceNote = () => guarded(noteRecording, true);
+
+async function noteRecording() {
   const result = await record({ keep: true, title: 'Аудиозаметка' });
   if (!result) return;
   const room = state.view === 'chat' && isRoom(chat.path) ? roomDir(chat.path) + '/files' : '';

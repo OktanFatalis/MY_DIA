@@ -26,7 +26,11 @@ async function viewPeerFile(path) {
 async function viewBase(where, base) {
   let paths;
   if (where === 'peer') paths = await api('/api/peer/tree?' + query({ base: base.id }));
-  else { await loadTree(); paths = files.entries.filter((e) => !e.dir && (e.path === base.id || e.path.startsWith(base.id + '/')) && !isSidecar(e.path)).map((e) => e.path); }
+  else {
+    await loadTree();
+    const folder = base.id === 'calendar' ? 'notes/Календарь' : base.id;
+    paths = files.entries.filter((e) => !e.dir && e.path.startsWith(folder + '/') && !isSidecar(e.path)).map((e) => e.path);
+  }
   const list = el('div', { class: 'sheet-body', id: 'base-files' });
   const filter = el('input', { class: 'input', type: 'search', placeholder: 'Найти по названию' });
   const open = async (path) => {

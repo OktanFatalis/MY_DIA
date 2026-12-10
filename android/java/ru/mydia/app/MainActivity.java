@@ -37,9 +37,13 @@ public class MainActivity extends Activity {
     private String locatingOrigin;
     private WebView web;
     private String pairLink;
+    static long began;
+    /** Отметки запуска в журнале: adb logcat -s mydia. */
+    static void mark(String what) { android.util.Log.i("mydia", "boot: " + what + " " + (android.os.SystemClock.elapsedRealtime() - began) + " мс"); }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        began = android.os.SystemClock.elapsedRealtime();
         TextView splash = new TextView(this);
         splash.setText("MY_DIA запускается…");
         splash.setPadding(60, 160, 60, 60);
@@ -50,6 +54,8 @@ public class MainActivity extends Activity {
         // Скачать модели предлагает обучение внутри приложения и «Настройки».
         begin(splash);
     }
+
+    void fingerprint(String password) { runOnUiThread(() -> { if (web != null) Fingerprint.ask(this, web, password); }); }
 
     boolean locationGranted() { return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED; }
 
@@ -63,10 +69,10 @@ public class MainActivity extends Activity {
         service("start");
         new Thread(() -> {
             // Первый запуск распаковывает модель распознавания, поэтому ждём до трёх минут.
-            for (int i = 0; i < 360; i++) {
-                if (alive()) { handler.post(() -> open(HOME)); return; }
+            for (int i = 0; i < 1800; i++) {
+                if (alive()) { mark("нода отвечает"); handler.post(() -> open(HOME)); return; }
                 if (!NodeService.status.isEmpty()) { String text = NodeService.status; handler.post(() -> splash.setText(text)); }
-                try { Thread.sleep(500); } catch (InterruptedException e) { return; }
+                try { Thread.sleep(100); } catch (InterruptedException e) { return; }
             }
             handler.post(() -> splash.setText("Нода не запустилась. " + NodeService.status));
         }).start();
@@ -78,7 +84,7 @@ public class MainActivity extends Activity {
             HttpURLConnection http = (HttpURLConnection) new URL(HOME).openConnection();
             http.setConnectTimeout(500);
             boolean ok = http.getResponseCode() == 200;
-            Thread.sleep(400);
+            Thread.sleep(150);
             return ok && NodeService.alive(NodeService.node);
         } catch (Exception e) {
             return false;
@@ -103,7 +109,7 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
                 return true;
             }
-            @Override public void onPageFinished(WebView view, String url) { offerPairing(); }
+            @Override public void onPageFinished(WebView view, String url) { mark("страница загружена"); offerPairing(); }
         });
         web.setWebChromeClient(new Chrome());
         web.setDownloadListener((url, agent, disposition, mime, length) -> {

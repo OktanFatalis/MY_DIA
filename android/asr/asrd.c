@@ -13,7 +13,7 @@ int main(int argc, char **argv) {
   if (whisper) {
     config.model_config.whisper.encoder = argv[2];
     config.model_config.whisper.decoder = argv[3];
-    config.model_config.whisper.language = ""; // язык определяется сам
+    config.model_config.whisper.language = argc > 5 ? argv[5] : ""; // пусто — язык определяется сам
     config.model_config.whisper.task = "transcribe";
     config.model_config.whisper.tail_paddings = -1;
     config.model_config.model_type = "whisper";

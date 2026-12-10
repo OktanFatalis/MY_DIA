@@ -48,13 +48,13 @@ pub async fn guard(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<S
             return forbidden("нет заголовка x-mydia").into_response();
         }
         let free = is_local(peer, req.headers()) && !config::load().require_token_local;
-        if !free && path != "/api/login" && !presented(req.headers()).is_some_and(|t| same(t, &token(&app))) {
+        if !free && path != "/api/login" && path != "/api/login-info" && !presented(req.headers()).is_some_and(|t| same(t, &token(&app))) {
             return ApiError(StatusCode::UNAUTHORIZED, "нужен токен доступа".into()).into_response();
         }
     }
     // Пока запрос выполняется, данные нельзя запереть.
     let mut _open = None;
-    if path.starts_with("/api/") && !["/api/login", "/api/lock", "/api/backup"].contains(&path.as_str()) {
+    if path.starts_with("/api/") && !["/api/login", "/api/login-info", "/api/spaces", "/api/lock", "/api/backup", "/api/qr", "/api/pair/scan"].contains(&path.as_str()) {
         let Some(session) = app.open_session().await else {
             return ApiError(StatusCode::LOCKED, "данные заперты".into()).into_response();
         };
@@ -70,20 +70,26 @@ pub async fn guard(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<S
     }
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // Файлы интерфейса можно хранить, но каждый раз сверяя: неизменённый не передаётся заново.
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(if path.starts_with("/api/") { "no-store" } else { "no-cache" }));
     res
 }
 
 #[derive(serde::Deserialize)]
-pub struct Login { token: String }
+pub struct Login { #[serde(default)] token: String, #[serde(default)] login: String, #[serde(default)] password: String }
+
+/// Что спрашивать при входе по сети: логин и пароль (если они заведены) или токен.
+pub async fn login_info() -> Json<serde_json::Value> { Json(serde_json::json!({ "login": crate::spaces::any_login() })) }
 
 pub async fn login(State(app): State<Arc<App>>, Json(body): Json<Login>) -> ApiResult<Response> {
     let expected = self::token(&app);
-    let token = body.token.trim();
-    if !same(token, &expected) {
+    if !body.login.is_empty() {
+        crate::spaces::enter(&app, None, &body.login, &body.password).await?;
+    } else if !same(body.token.trim(), &expected) {
         tokio::time::sleep(std::time::Duration::from_millis(800)).await;
         return Err(bad("неверный токен"));
     }
+    let token = expected;
     let cookie = format!("mydia_token={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000");
     Ok(([(header::SET_COOKIE, cookie)], Json(serde_json::json!({ "ok": true }))).into_response())
 }

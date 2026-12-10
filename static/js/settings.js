@@ -20,35 +20,36 @@ function providerRow(p) {
       p.has_key && textButton('trash', 'Удалить ключ', async () => { await api('/api/settings', { json: { id: p.id, key: '' } }); await showSettings(); }, { class: 'btn danger' })));
 }
 
-function modelsCard() {
-  const s = state.status;
-  const select = el('select', { class: 'input grow', id: 'default-model' }, s.providers.map((p) => el('option', { value: p.id }, p.name)));
-  select.value = s.default_provider;
-  select.addEventListener('change', safe(async () => {
-    await api('/api/settings', { json: { default_provider: select.value } });
-    localStorage.removeItem('mydia-model');
-    $('model-select').replaceChildren();
-    toast('Сохранено');
-  }));
-  return section('models-card', 'cpu', 'Модели', el('div', { class: 'row' }, el('span', { class: 'field-label' }, 'По умолчанию'), select), s.providers.map(providerRow));
-}
-
-function accessCard() {
+async function accessCard() {
+  const { disk } = await api('/api/lock');
   const token = el('div', { class: 'link-text', id: 'token-value', hidden: true });
   return section('backup-card', 'download', 'Бэкап и доступ',
     el('div', { class: 'row' },
       el('a', { class: 'btn', id: 'backup-button', href: '/api/backup', download: '' }, icon('download'), 'Скачать бэкап'),
       textButton('bulb', 'Показать обучение', () => showTour(), { id: 'tour-button' }),
-      textButton('key', 'Токен', async () => { token.textContent = (await api('/api/token')).token; token.hidden = false; }, { id: 'token-button' })),
+      textButton('key', 'Токен', async () => { token.textContent = (await api('/api/token')).token; token.hidden = false; }, { id: 'token-button' }),
+      disk ? el('a', { class: 'btn', id: 'encrypted-backup-button', href: '/api/backup?encrypted=true', download: '' }, 'Зашифрованный бэкап') : null),
     token, el('p', { class: 'hint' }, state.status.data_dir));
+}
+
+/** Индекс, базы знаний и обогащение — всё, что готовит данные для поиска. */
+async function vectorCard() {
+  const parts = await Promise.all([indexCard(), basesCard(), enrichCard()]);
+  return section('vector-card', 'database', 'Векторизация данных', parts.filter(Boolean).map((card) => {
+    const head = card.firstElementChild;
+    const block = el('div', { class: 'sub-block', id: card.id }, el('h3', {}, head.textContent));
+    block.append(...[...card.childNodes].filter((node) => node !== head));
+    return block;
+  }));
 }
 
 async function showSettings() {
   await loadStatus();
-  const cards = await Promise.all([syncStateCard(), swarmCard(), mediaPrefsCard(), speechCard(), localModelsCard(), indexCard(), basesCard(), enrichCard(), audioCard(), importCard(), phoneCard(), modelsCard(), servicesCard(), pluginsCard(), modeCard(), mapCardSettings(), accessCard()]);
+  const cards = await Promise.all([spaceCard(), syncStateCard(), swarmCard(), mediaPrefsCard(), modelsCard(), vectorCard(), audioCard(), importCard(), pluginsCard(), accessCard()]);
   if (state.view !== 'settings') return;
   const scroll = $('settings-root').scrollTop;
-  $('settings-root').replaceChildren(...cards.filter(Boolean).map(foldCard));
+  $('settings-root').replaceChildren(...cards.filter(Boolean).map(foldCard),
+    el('button', { type: 'button', class: 'btn', id: 'logout-button', onclick: safe(lockNow) }, 'Выйти'));
   $('settings-root').scrollTop = scroll;
 }
 

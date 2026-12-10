@@ -45,7 +45,7 @@ async function scanQr() {
   const dialog = el('dialog', { id: 'scanner' }, frame, note, el('div', { class: 'row' },
     textButton('file', 'Из картинки', () => picture.click()), el('span', { class: 'spacer' }), textButton('close', 'Закрыть', () => dialog.close())), picture);
   dialog.addEventListener('close', () => { open = false; stream?.getTracks().forEach((t) => t.stop()); dialog.remove(); });
-  const found = async (link) => { dialog.close(); await connectPeer(link); };
+  const found = async (link) => { dialog.close(); await handleQr(link); };
   picture.addEventListener('change', safe(async () => {
     const image = await createImageBitmap(picture.files[0]);
     const link = await decodeFrame(image, image.width, image.height);

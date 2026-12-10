@@ -12,6 +12,10 @@
 <link rel="stylesheet" href="/tg-chat.css">
 <link rel="stylesheet" href="/tg-bubble.css">
 <link rel="stylesheet" href="/tg-select.css">
+<link rel="stylesheet" href="/contrast.css">
+<link rel="stylesheet" href="/vendor/xterm/xterm.css">
+<link rel="stylesheet" href="/terminal.css">
+<link rel="stylesheet" href="/devices.css">
 <link rel="stylesheet" href="/board.css">
 <link rel="stylesheet" href="/media.css">
 <link rel="stylesheet" href="/voice.css">
@@ -83,7 +87,7 @@
       <div id="attach-strip" hidden></div>
       <textarea id="chat-input" rows="1" placeholder="Сообщение"></textarea>
       <div id="record-bar" hidden>
-        <div class="record-head"><span class="record-dot"></span><span id="record-title">Запись</span><span id="record-time">0:00</span></div>
+        <div class="record-head"><span class="record-dot"></span><span id="record-title">Запись</span><span id="record-time">0:00</span><select id="record-lang" title="Язык записи" aria-label="Язык записи"></select></div>
         <canvas id="record-wave"></canvas>
         <div id="live-text"><span id="live-hint">Говорите…</span><span id="live-words"></span><div class="warn" id="live-error"></div></div>
         <div class="record-actions">
@@ -158,7 +162,9 @@
 <dialog id="login-dialog">
   <form id="login-form">
     <h2>Вход</h2>
-    <input class="input" id="login-token" type="password" autocomplete="current-password" placeholder="Токен" required>
+    <input class="input" id="login-name" autocomplete="username" autocapitalize="off" placeholder="Логин" hidden>
+    <input class="input" id="login-password" type="password" autocomplete="current-password" placeholder="Пароль" hidden>
+    <input class="input" id="login-token" type="password" autocomplete="off" placeholder="Токен">
     <button class="btn-primary" id="login-button">Войти</button>
   </form>
 </dialog>
@@ -176,16 +182,23 @@
 <script src="/js/graph-input.js"></script>
 <script src="/js/audio-util.js"></script>
 <script src="/js/recorder-ui.js"></script>
+<script src="/js/record-guard.js"></script>
 <script src="/js/voice.js"></script>
 <script src="/js/transcript.js"></script>
 <script src="/js/player.js"></script>
 <script src="/js/pdf-view.js"></script>
 <script src="/js/bases.js"></script>
 <script src="/js/smooth.js"></script>
+<script src="/vendor/xterm/xterm.js"></script>
+<script src="/vendor/xterm/addon-fit.js"></script>
+<script src="/js/terminal.js"></script>
+<script src="/js/calendar-voice.js"></script>
 <script src="/js/attach.js"></script>
 <script src="/js/camera.js"></script>
 <script src="/js/model-picker.js"></script>
 <script src="/js/peer-bases.js"></script>
+<script src="/js/devices.js"></script>
+<script src="/js/speech-menu.js"></script>
 <script src="/js/chat-menu.js"></script>
 <script src="/js/chat-list.js"></script>
 <script src="/js/chat-groups.js"></script>
@@ -229,6 +242,9 @@
 <script src="/js/media-ui.js"></script>
 <script src="/js/security.js"></script>
 <script src="/js/mode-ui.js"></script>
+<script src="/js/qr.js"></script>
+<script src="/js/spaces.js"></script>
+<script src="/js/login.js"></script>
 <script src="/js/obsidian-shim.js"></script>
 <script src="/js/plugins.js"></script>
 <script src="/js/map-core.js"></script>

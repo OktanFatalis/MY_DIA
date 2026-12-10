@@ -55,6 +55,12 @@ function checkRoom() {
 /** Уменьшает снимок и сжимает: модели и ленте не нужны десятки мегапикселей. */
 async function addImage(source) {
   checkRoom();
+  // Камера отдаёт холст, а в сообщение и createObjectURL идёт только файл.
+  if (source instanceof HTMLCanvasElement) {
+    const blob = await new Promise((r) => source.toBlob(r, 'image/jpeg', 0.92));
+    if (!blob) throw new Error('Не удалось сохранить снимок');
+    source = new File([blob], timeName() + '.jpg', { type: 'image/jpeg' });
+  }
   // Снимок появляется сразу, сжатие (формат и качество — из настроек «Фото и файлы») — при отправке.
   attach.items.push({ blob: source, name: source.name || '', url: URL.createObjectURL(source), path: null, squeeze: true });
   paintAttached();

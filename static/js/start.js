@@ -21,15 +21,18 @@ initMobile();
 $('index-pill').addEventListener('click', () => showView('settings'));
 $('login-form').addEventListener('submit', safe(async (e) => {
   e.preventDefault();
-  await api('/api/login', { json: { token: $('login-token').value } });
+  if ($('login-token').hidden) rememberLogin($('login-name').value);
+  await api('/api/login', { json: $('login-token').hidden ? { login: $('login-name').value, password: $('login-password').value } : { token: $('login-token').value } });
+  // Если вошли в другое пространство, нода перезапускается.
+  await new Promise((r) => setTimeout(r, 1500));
   location.reload();
 }));
 safe(async () => {
   if (await showLockScreen()) return;
+  await initSpaces();
   showView(['#settings', '#vault'].includes(location.hash) ? location.hash.slice(1) : 'chat');
   pollIndex();
   initTracker();
   await firstSwarm();
-  await firstMode();
   await firstRun();
 })();

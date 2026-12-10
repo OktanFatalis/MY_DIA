@@ -14,8 +14,9 @@ pub struct Plan {
 }
 
 pub fn plan(cfg: &Config, s: &Settings) -> Plan {
-    // По мобильной сети по умолчанию тоже: тяжёлые файлы всё равно ждут Wi-Fi (mesh.mobile_max_mb).
-    s.sync.unwrap_or(Plan { auto: cfg.sync_interval_mins > 0, every_mins: cfg.sync_interval_mins, wifi_only: false })
+    // Устройства роя синхронизируются сами (0 минут — в реальном времени). По мобильной сети тоже:
+    // тяжёлые файлы всё равно ждут Wi-Fi (mesh.mobile_max_mb).
+    s.sync.unwrap_or(Plan { auto: true, every_mins: cfg.sync_interval_mins, wifi_only: false })
 }
 
 fn current(app: &App) -> Plan { plan(&config::load(), &config::read_json(&app.data.join("settings.json"))) }
@@ -80,7 +81,7 @@ pub async fn background(app: Arc<App>) {
         tokio::time::sleep(Duration::from_secs(5)).await;
         let p = current(&app);
         if !p.auto || !allowed(p, &network(&app)) { continue; }
-        let Some(_open) = app.open_session().await else { continue };
+        let Some(_open) = app.data_session().await else { continue };
         if swarm::load(&app).is_none() || mesh::sync_targets(&app).is_empty() { continue; }
         let now = (p.every_mins == 0).then(|| fingerprint(&app));
         let kicked = KICK.swap(false, std::sync::atomic::Ordering::Relaxed);

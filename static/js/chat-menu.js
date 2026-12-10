@@ -10,6 +10,16 @@ function paintAction() {
 const menuRow = (id, name, label, value, open) => el('button', { type: 'button', id, class: 'menu-row', onclick: safe(open) },
   icon(name), el('span', { class: 'model-text' }, el('span', {}, label), el('small', {}, value)), icon('right'));
 
+/** «Поиск по базе»: выключатель всего поиска, а «>» (или название) раскрывает список баз. */
+function searchRow(note, on, open, toggle) {
+  return el('div', { class: 'menu-split', id: 'menu-search-row' },
+    el('button', { type: 'button', class: 'menu-row', id: 'menu-search', onclick: safe(open) },
+      icon('database'), el('span', { class: 'model-text' }, el('span', {}, 'Поиск по базе'), el('small', {}, note))),
+    el('button', { type: 'button', class: 'menu-switch', id: 'menu-search-toggle', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Поиск по базе', onclick: safe(() => toggle(!on)) },
+      el('span', { class: 'switch' + (on ? ' on' : '') })),
+    iconButton('right', 'Выбрать базы', open, { id: 'menu-search-open' }));
+}
+
 /** Настройки чата: список пунктов, у каждого — свой вложенный список. */
 function openChatSettings() {
   const body = el('div', { class: 'menu-body' });
@@ -24,14 +34,16 @@ function openChatSettings() {
   function root() {
     const on = useSearch();
     const count = (bases.selected ? bases.selected.length : 0) + bases.peer.length;
-    const searching = !on ? 'выключен' : bases.selected || bases.peer.length ? 'выбрано баз: ' + (bases.selected ? count : 'все свои + ' + bases.peer.length) : 'во всех своих базах';
+    const searching = !on ? 'выключен' : onlyCalendar() ? 'только календарь' : bases.selected || bases.peer.length ? 'выбрано баз: ' + (bases.selected ? count : 'все свои + ' + bases.peer.length) : 'во всех своих базах';
     body.replaceChildren(
-      menuRow('menu-model', 'cpu', 'Модель', modelLabel(), () => sub('Модель', modelPanel)),
-      menuRow('menu-search', 'database', 'Поиск по базе', searching, () => sub('Поиск по базе', searchPanel)),
+      menuRow('menu-model', 'cpu', 'Языковая модель', modelLabel(), () => sub('Языковая модель', modelPanel)),
+      menuRow('menu-speech', 'mic', 'Модель транскрибации', speechLabel(), () => sub('Модель транскрибации', speechPanel)),
+      searchRow(searching, on, () => sub('Поиск по базе', searchPanel), (value) => { setSearch(value); toast(value ? 'Поиск по базе включён' : 'Поиск по базе выключен'); root(); }),
       switchRow('menu-think', 'Долгие рассуждения', 'Думает дольше, отвечает точнее', thinking(), (value) => { setThinking(value); root(); }));
     menu.place();
   }
   root();
+  safe(async () => { await loadSpeechName(); if ($('menu-speech')) root(); })();
 }
 
 function setThinking(on) {

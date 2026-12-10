@@ -8,6 +8,9 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex, MutexGuard}, time::Duration};
 use tokio::io::AsyncWriteExt;
 
+#[path = "manage.rs"]
+pub mod manage;
+
 #[derive(Default, Clone)]
 pub struct Job { running: bool, cancel: bool, done: u64, total: u64, step: String, error: String }
 #[derive(Default)]
@@ -75,7 +78,7 @@ pub async fn list(State(app): State<Arc<App>>) -> Json<Value> {
         let size: u64 = files.iter().map(|p| size_of(p)).sum();
         let up = match cfg.services.iter().find(|s| s.id == m.service) { Some(s) => models::up(&app, &s.health).await, None => false };
         out.push(json!({ "id": m.id, "name": m.name, "note": m.note, "kind": m.kind,
-            "installed": installed(m), "size": size, "download": m.downloads.iter().map(|d| d.size).sum::<u64>(),
+            "installed": installed(m), "size": size, "service": cfg.services.iter().any(|s| s.id == m.service), "download": m.downloads.iter().map(|d| d.size).sum::<u64>(),
             "can_download": !m.downloads.is_empty() || !m.setup.is_empty(), "can_delete": files.iter().any(|p| p.exists()),
             "paths": files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
             "selected": m.kind == "speech" && speech::selected(&app, &cfg).is_some_and(|s| s == m.id), "up": up,
@@ -142,7 +145,7 @@ async fn install(app: Arc<App>, m: LocalModel) {
 fn find<'a>(cfg: &'a Config, id: &str) -> ApiResult<&'a LocalModel> { cfg.local_models.iter().find(|m| m.id == id).ok_or_else(|| bad("нет такой модели")) }
 
 #[derive(Deserialize)]
-pub struct Action { id: String, action: String }
+pub struct Action { pub id: String, pub action: String }
 
 pub async fn action(State(app): State<Arc<App>>, Json(a): Json<Action>) -> ApiResult<Json<Value>> {
     let cfg = speech::config(&app);

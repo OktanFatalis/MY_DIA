@@ -69,6 +69,10 @@ function openRecorder(title, showText, choose = false) {
   $('record-text').hidden = !choose;
   $('record-done').title = choose ? 'Отправить голосовым' : 'Готово';
   setIcon($('record-done'), choose ? 'send' : 'check');
+  const lang = $('record-lang');
+  if (!lang.options.length) lang.append(...SPEECH_LANGS.map(([value, name]) => el('option', { value }, name)));
+  lang.value = speechLang();
+  lang.onchange = () => setSpeechLang(lang.value);
   $('record-title').textContent = title;
   $('record-time').textContent = '0:00';
   $('live-words').replaceChildren();

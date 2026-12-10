@@ -2,7 +2,7 @@
 async function stream(path, json, onEvent, signal) {
   const res = await fetch(path, { method: 'POST', headers: { 'x-mydia': '1', 'content-type': 'application/json' }, body: JSON.stringify(json), signal });
   if (!res.ok) {
-    if (res.status === 423) location.reload();
+    if (res.status === 423 && !window.recordingNow?.()) location.reload();
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || res.status + ' ' + res.statusText);
   }

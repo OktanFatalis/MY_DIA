@@ -2,6 +2,7 @@
 pub mod anthropic;
 pub mod claude_code;
 pub mod openai;
+pub mod qwen_code;
 
 use crate::{config::{Config, Embeddings, Provider}, tools::Tools};
 use serde_json::{json, Value};
@@ -70,9 +71,11 @@ impl Sink {
 }
 
 pub async fn run(http: &reqwest::Client, req: Request<'_>, tools: Option<&mut Tools>, sink: Option<&Sink>) -> Result<String, String> {
+    let _working = crate::devices::busy(&req.provider.id);
     match req.provider.kind.as_str() {
         "openai" | "peer" => openai::run(http, req, tools, sink).await,
         "claude-code" => claude_code::run(req, tools, sink).await,
+        "qwen-code" => qwen_code::run(req, tools, sink).await,
         "anthropic" => {
             let out = anthropic::run(http, req, tools).await?;
             if let Some(s) = sink { s.delta(&out); }

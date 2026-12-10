@@ -184,12 +184,14 @@ function initCalendar() {
         button.dataset.days = days;
         return button;
       })),
+      iconButton('mic', 'Сказать, что изменить', () => calVoice({ date: calIso(calJournalDay()) }), { id: 'calendar-voice' }),
       iconButton('note', 'Дневник', () => openJournal(calIso(calJournalDay())), { id: 'calendar-journal' }),
       iconButton('upload', 'Импорт .ics', () => file.click(), { id: 'calendar-import' }),
       iconButton('plus', 'Новое событие', () => calCreate(), { id: 'calendar-new', class: 'primary' }),
       file),
     el('div', { id: 'calendar-pager' }, el('div', { id: 'calendar-track' })),
-    iconButton('plus', 'Новое событие', () => calCreate(), { id: 'calendar-fab' }));
+    iconButton('plus', 'Новое событие', () => calCreate(), { id: 'calendar-fab' }),
+    iconButton('mic', 'Сказать, что изменить', () => calVoice({ date: calIso(calJournalDay()) }), { id: 'calendar-voice-fab' }));
   calGestures($('calendar-pager'));
   document.addEventListener('keydown', calKeys);
   document.addEventListener('pointerdown', (e) => {

@@ -7,6 +7,8 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc};
 
 pub const FOLDER: &str = "notes/Календарь";
+#[path = "calendar_ask.rs"]
+mod ask;
 // KEYS — поля frontmatter календаря; прочие строки сохраняются как есть.
 const KEYS: [&str; 9] = ["date", "time", "end", "allday", "color", "repeat", "interval", "until", "title"];
 const REPEATS: [&str; 5] = ["daily", "weekly", "monthly", "yearly", "weekdays"];
@@ -18,8 +20,6 @@ pub struct Event {
     pub path: String, pub date: String, pub time: String, pub title: String, pub end: String, pub last: String,
     pub allday: bool, pub color: String, pub repeat: String, pub interval: u32, pub until: String, pub start: String,
 }
-
-#[derive(Deserialize)] pub struct New { pub date: String, #[serde(default)] pub time: String, pub title: String, #[serde(default)] pub text: String }
 
 /// Все поля события. end: «ЧЧ:ММ», «ГГГГ-ММ-ДД» (весь день) или «ГГГГ-ММ-ДД ЧЧ:ММ».
 #[derive(Deserialize, Serialize, Default, Clone, Debug)] #[serde(default)]
@@ -182,9 +182,22 @@ fn add(app: &App, mut e: Full) -> ApiResult<String> {
     app.reindex.notify_one();
     Ok(rel)
 }
-pub async fn create(app: &App, n: New) -> ApiResult<String> {
+pub async fn create(app: &App, e: Full) -> ApiResult<String> {
     let _lock = app.write_lock.lock().await;
-    add(app, Full { date: n.date, time: n.time, title: n.title, text: Some(n.text), ..Default::default() })
+    add(app, e)
+}
+
+/// Все поля события по пути его заметки.
+pub fn load(app: &App, path: &str) -> ApiResult<Full> {
+    parse(path, &existing(app, path)?.1).ok_or_else(|| bad("в заметке нет даты"))
+}
+
+/// Удаление события — перенос заметки в корзину.
+pub async fn remove(app: &App, path: &str) -> ApiResult<()> {
+    let _lock = app.write_lock.lock().await;
+    vault::to_trash(&app.data, &existing(app, path)?.0)?;
+    app.reindex.notify_one();
+    Ok(())
 }
 
 /// Файл события: только .md внутри папки календаря.
@@ -209,20 +222,23 @@ async fn read(State(app): State<Arc<App>>, Query(q): Query<One>) -> ApiResult<Js
 
 /// Правка события; text не прислан — описание не меняется. При смене даты или названия файл переезжает.
 async fn update(State(app): State<Arc<App>>, Json(c): Json<Change>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "path": change(&app, c.path, c.mtime, c.event).await? })))
+}
+
+pub async fn change(app: &App, path: String, mtime: Option<i64>, mut e: Full) -> ApiResult<String> {
     let _lock = app.write_lock.lock().await;
-    let (full, text) = existing(&app, &c.path)?;
-    if c.mtime.is_some() && c.mtime != Some(vault::mtime_ms(&std::fs::metadata(&full)?)) {
+    let (full, text) = existing(app, &path)?;
+    if mtime.is_some() && mtime != Some(vault::mtime_ms(&std::fs::metadata(&full)?)) {
         return Err(conflict("заметка изменилась на диске — откройте событие заново"));
     }
-    let old = parse(&c.path, &text).ok_or_else(|| bad("в заметке нет даты"))?;
-    let mut e = c.event;
+    let old = parse(&path, &text).ok_or_else(|| bad("в заметке нет даты"))?;
     check(&mut e)?;
     let body = e.text.clone().unwrap_or_else(|| split(&text).1.trim().to_string());
-    let (rel, target) = if old.date == e.date && old.title == e.title { (c.path, full.clone()) } else { place(&app, &e)? };
+    let (rel, target) = if old.date == e.date && old.title == e.title { (path, full.clone()) } else { place(app, &e)? };
     if target != full { std::fs::create_dir_all(target.parent().unwrap_or(&target))?; std::fs::rename(&full, &target)?; }
     write_atomic(&target, render(&e, split(&text).0, &body).as_bytes())?;
     app.reindex.notify_one();
-    Ok(Json(json!({ "path": rel })))
+    Ok(rel)
 }
 
 #[derive(Deserialize)] struct Import { events: Vec<Full> }
@@ -255,46 +271,9 @@ async fn new(State(app): State<Arc<App>>, Json(e): Json<Full>) -> ApiResult<Json
 
 pub fn routes() -> axum::Router<Arc<App>> {
     axum::Router::new().route("/api/events", get(range).post(new)).route("/api/events/one", get(read).put(update))
-        .route("/api/events/import", post(import))
+        .route("/api/events/import", post(import)).route("/api/calendar/ask", post(ask::ask))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    fn days(e: &Full, from: &str, to: &str) -> Vec<String> { // даты повторов в периоде
-        expand("p", e, date_of(from).unwrap(), date_of(to).unwrap()).into_iter().map(|e| e.date).collect()
-    }
-
-    #[test]
-    fn frontmatter_fields() {
-        let t = "---\ndate: 2026-12-05\ntime: 10:30\n---\n\ndate: не отсюда";
-        assert_eq!((field(t, "date"), field(t, "time"), field("date: 1", "date")), (Some("2026-12-05"), Some("10:30"), None));
-    }
-
-    #[test]
-    fn round_trip_keeps_foreign_fields() {
-        let mut e = Full { date: "2026-12-05".into(), time: "10:00".into(), end: "11:30".into(), title: "Врач: \"ЛОР\"".into(),
-            color: "#039be5".into(), repeat: "weekly".into(), ..Default::default() };
-        check(&mut e).unwrap();
-        let text = render(&e, "tags: [a]\ndate: старое", "описание");
-        assert!(text.contains("tags: [a]\n") && !text.contains("старое"));
-        let back = parse("notes/Календарь/2026-12/2026-12-05 Врач ЛОР.md", &text).unwrap();
-        assert_eq!((back.title, back.end, back.color, back.text.unwrap()), (e.title.clone(), e.end.clone(), e.color.clone(), "описание".into()));
-        e.end = "09:00".into();
-        assert!(check(&mut e).is_err());
-    }
-
-    #[test]
-    fn series_expand() {
-        let mut e = Full { date: "2026-01-31".into(), repeat: "monthly".into(), allday: true, ..Default::default() };
-        assert_eq!(days(&e, "2026-01-01", "2026-05-31"), ["2026-01-31", "2026-03-31", "2026-05-31"]);
-        e.repeat = "weekdays".into();
-        assert_eq!(days(&e, "2026-02-01", "2026-02-03"), ["2026-02-02", "2026-02-03"]);
-        e.repeat = "weekly".into(); e.interval = 2; e.until = "2026-03-01".into();
-        assert_eq!(days(&e, "2026-02-01", "2026-12-31"), ["2026-02-14", "2026-02-28"]);
-        e.repeat = "yearly".into(); e.date = "2024-02-29".into(); e.interval = 1; e.until.clear();
-        assert_eq!(days(&e, "2025-01-01", "2028-12-31"), ["2028-02-29"]);
-        e.repeat.clear(); e.end = "2024-03-02".into();
-        assert_eq!(days(&e, "2024-03-01", "2024-03-05"), ["2024-02-29"]);
-    }
-}
+#[path = "calendar_tests.rs"]
+mod tests;

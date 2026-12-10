@@ -21,8 +21,8 @@ def samples(data):
         return numpy.frombuffer(f.readframes(f.getnframes()), dtype=numpy.int16).astype(numpy.float32) / 32768
 
 
-def transcribe(data):
-    segments, _ = model.transcribe(samples(data), language=language, word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
+def transcribe(data, asked=None):
+    segments, _ = model.transcribe(samples(data), language=asked or language, word_timestamps=True, vad_filter=True, condition_on_previous_text=False)
     segments = list(segments)
     words = [{"w": w.word.strip(), "s": round(w.start, 2), "e": round(w.end, 2)} for s in segments for w in (s.words or [])]
     return {"text": "".join(s.text for s in segments).strip(), "words": words}
@@ -50,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
         data = self.rfile.read(size)
         try:
             with lock:
-                answer = transcribe(data)
+                answer = transcribe(data, self.headers.get("x-language") or None)
         except Exception as e:  # ошибку отдаём клиенту, сервер живёт дальше
             return self.reply(500, {"error": str(e)})
         self.reply(200, answer)

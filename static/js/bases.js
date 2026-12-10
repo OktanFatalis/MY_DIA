@@ -1,7 +1,9 @@
 // Выбор баз для поиска: свои и базы другой ноды (настраивается шестерёнкой в чате).
 /** selected: свои базы (null — все, [] — ни одной); peer: выбранные базы другой ноды. */
 const bases = { selected: JSON.parse(localStorage.getItem('mydia-bases') || 'null'), peer: JSON.parse(localStorage.getItem('mydia-peer-bases') || '[]'), list: [] };
-const baseName = (scope) => BASE_NAMES[scope] || scope.replace(/^bases\//, '');
+const baseName = (scope) => (scope === 'calendar' ? 'Календарь' : BASE_NAMES[scope] || scope.replace(/^bases\//, ''));
+/** Выбран ли один только календарь. */
+const onlyCalendar = () => bases.selected?.length === 1 && bases.selected[0] === 'calendar' && !bases.peer.length;
 
 /** Выбранные базы; пустой список — все. */
 const chosenBases = () => bases.selected || [];

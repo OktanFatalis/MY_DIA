@@ -67,12 +67,16 @@ pub fn split(pcm: &[i16]) -> Vec<&[i16]> {
     parts
 }
 
-/// Тело — WAV. Ответ: текст и слова с временем от начала записи.
-pub async fn transcribe(State(app): State<Arc<App>>, body: Bytes) -> ApiResult<Json<Value>> {
+#[derive(Deserialize)]
+pub struct Lang { #[serde(default)] lang: String }
+
+/// Тело — WAV. Ответ: текст и слова с временем от начала записи. lang — подсказка языка («» — сам).
+pub async fn transcribe(State(app): State<Arc<App>>, Query(q): Query<Lang>, body: Bytes) -> ApiResult<Json<Value>> {
+    if q.lang.len() > 3 || !q.lang.bytes().all(|b| b.is_ascii_lowercase()) { return Err(bad("неизвестный язык")); }
     let pcm = samples(&body).ok_or_else(|| bad("нужен WAV: 16 кГц, моно, 16 бит"))?;
     let (mut texts, mut words, mut offset) = (Vec::new(), Vec::new(), 0usize);
     for part in split(&pcm) {
-        let heard = asr::recognize(&app, wav(part)).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e))?;
+        let heard = asr::recognize(&app, wav(part), &q.lang).await.map_err(|e| ApiError(StatusCode::BAD_GATEWAY, e))?;
         let shift = offset as f32 / RATE as f32;
         words.extend(heard.words.into_iter().map(|w| Word { s: w.s + shift, e: w.e + shift, w: w.w }));
         offset += part.len();

@@ -129,7 +129,7 @@ pub async fn beacon(app: Arc<App>) {
     loop {
         if Instant::now() >= next {
             next = Instant::now() + Duration::from_secs(config::load().mesh.beacon_secs.max(1));
-            if let (Some(s), Some(_open)) = (swarm::load(&app), app.open_session().await) {
+            if let (Some(s), Some(_open)) = (swarm::load(&app), app.data_session().await) {
                 let port = config::load().sync_port.to_string();
                 let text = format!("MYDIA1 {} {port} {}", s.node, beacon_tag(&s, &s.node, &port));
                 let _ = socket.send_to(text.as_bytes(), (Ipv4Addr::BROADCAST, cfg.beacon_port)).await;
@@ -155,7 +155,13 @@ pub fn why(e: &reqwest::Error) -> String {
     let mut out = match e.status() { Some(st) => format!("{kind} {st}"), None => kind.to_string() };
     let mut src = std::error::Error::source(e);
     while let Some(x) = src { let t = x.to_string(); if !out.contains(&t) { out = format!("{out}: {t}"); } src = x.source(); }
-    out
+    plain(out)
+}
+
+/// Частые причины — словами: устройство не пускает, когда приложение закрыто или диск заперт.
+fn plain(error: String) -> String {
+    if error.contains("close_notify") { "связь оборвалась: приложение на том устройстве перезапускается".into() }
+    else if error.contains("Connection refused") { "приложение на том устройстве не запущено".into() } else { error }
 }
 
 /// Задержка до ноды по адресу (второй запрос, когда соединение уже открыто) или причина, почему адрес не отвечает.
@@ -260,9 +266,12 @@ pub async fn background(app: Arc<App>) {
         let kick = app.mesh_kick.swap(false, std::sync::atomic::Ordering::Relaxed);
         if !kick && last.is_some_and(|t| t.elapsed() < every) { continue; }
         if crate::auto_sync::network(&app) == "none" { continue; }
-        let Some(_open) = app.open_session().await else { continue };
+        let Some(_open) = app.data_session().await else { continue };
         last = Some(Instant::now());
         round(&app).await;
+        if let Some(s) = swarm::load(&app) {
+            for (_, _, url) in mesh::reachable(&app) { crate::spaces::pull(&app, &url, &s.token()).await; }
+        }
     }
 }
 

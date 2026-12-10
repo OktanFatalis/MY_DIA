@@ -6,9 +6,11 @@
 .album.n1 img { max-height: min(440px, 58vh); }
 
 /* Выделение */
-/* Как в Telegram: долгое нажатие выбирает сообщение, а не слово (текст копируется из панели выбора) */
-#chat-messages .message { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-body.msg-picking #chat-messages .message { cursor: pointer; user-select: none; }
+/* Текст в пузырях выделяется и копируется; долгое нажатие по краю пузыря выбирает сообщение целиком (msg-select.js) */
+#chat-messages .message { user-select: text; -webkit-user-select: text; -webkit-touch-callout: none; }
+#chat-messages .message :is(.message-time, .time-spacer, .album, img, .player, .video-card, .file-card, .board-card, button) { user-select: none; -webkit-user-select: none; }
+body.msg-picking #chat-messages .message { cursor: pointer; }
+body.msg-picking #chat-messages .message, body.msg-picking #chat-messages .message * { user-select: none; -webkit-user-select: none; }
 #chat-messages .message { position: relative; }
 #chat-messages .message.picked { box-shadow: 0 0 0 2px var(--accent); }
 #chat-messages .message.picked::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--accent) 16%, transparent); pointer-events: none; z-index: 1; }

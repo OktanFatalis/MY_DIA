@@ -42,6 +42,8 @@ macro_rules! log {
 #[derive(Deserialize)]
 pub struct Tail { #[serde(default)] lines: usize, #[serde(default)] grep: String }
 
+pub fn last(lines: usize) -> Vec<String> { tail(&Tail { lines, grep: String::new() }) }
+
 /// Последние строки журнала (lines — сколько, grep — только содержащие текст).
 pub fn tail(t: &Tail) -> Vec<String> {
     let j = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());

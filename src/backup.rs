@@ -25,7 +25,9 @@ pub fn make(data: &Path, only_secure: bool, keep: usize) -> ApiResult<(std::path
     let dir = data.join("backups");
     std::fs::create_dir_all(&dir)?;
     let kind = if only_secure { "secure" } else { "full" };
-    let name = format!("mydia-{kind}-{}.zip", stamp());
+    let space: String = crate::spaces::current_name().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let space = space.trim_matches('-');
+    let name = format!("mydia-{kind}-{}{}{}.zip", stamp(), if space.is_empty() { "" } else { "-" }, space);
     let path = dir.join(&name);
     let mut zip = ZipWriter::new(std::fs::File::create(&path)?);
     add(&mut zip, &data.join("secure"), "secure")?;

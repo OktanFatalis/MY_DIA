@@ -61,4 +61,8 @@ function wavBlob(samples, rate) {
   return new Blob([view], { type: 'audio/wav' });
 }
 
-const recognize = (samples16k) => api('/api/transcribe', { method: 'POST', body: wavBlob(samples16k, 16000) });
+/** Языки записи: подсказка модели распознавания. */
+const SPEECH_LANGS = [['', 'Авто'], ['ru', 'Русский'], ['en', 'English'], ['ko', '한국어'], ['uk', 'Українська'], ['kk', 'Қазақша'], ['de', 'Deutsch'], ['fr', 'Français'], ['es', 'Español'], ['zh', '中文'], ['ja', '日本語']];
+const speechLang = () => localStorage.getItem('mydia-speech-lang') || '';
+const setSpeechLang = (code) => localStorage.setItem('mydia-speech-lang', code);
+const recognize = (samples16k) => api('/api/transcribe?' + query({ lang: speechLang() }), { method: 'POST', body: wavBlob(samples16k, 16000) });

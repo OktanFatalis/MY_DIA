@@ -58,7 +58,7 @@ pub async fn start(State(app): State<Arc<App>>, Json(s): Json<Start>) -> ApiResu
     let job = app.clone();
     tokio::spawn(async move {
         for path in paths {
-            let Some(_open) = job.open_session().await else { break };
+            let Some(_open) = job.data_session().await else { break };
             { let mut p = progress(&job); if p.stop { break; } p.current = path.clone(); }
             let result = one(&job, &s.provider, &path).await;
             let mut p = progress(&job);

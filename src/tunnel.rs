@@ -108,7 +108,7 @@ async fn hold(app: Arc<App>, relay: String) {
     loop {
         let Some(s) = swarm::load(&app) else { break };
         let Some(url) = wanted(&app, &s, &relay) else { break };
-        if app.open_session().await.is_none() { break; }
+        if app.data_session().await.is_none() { break; }
         let res = app.http.get(format!("{url}/api/mesh/tunnel")).bearer_auth(s.token()).header("x-mesh-node", &s.node)
             .timeout(wait() + Duration::from_secs(10)).send().await;
         match res {

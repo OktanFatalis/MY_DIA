@@ -1,0 +1,39 @@
+/* Устройства и состояния моделей в меню чата. */
+.device { border: 1px solid var(--line); border-radius: 12px; margin: 6px 4px; overflow: hidden; }
+.device.offline { opacity: .6; }
+.device-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; background: none; border: 0; text-align: left; }
+.device-head:hover { background: var(--hover); }
+.device-head .model-text { flex: 1; }
+.device-head .place-icon { width: 34px; height: 34px; border-radius: 10px; background: color-mix(in srgb, currentColor 14%, transparent); }
+.device-head > .icon:last-child { color: var(--muted); }
+.device-models { border-top: 1px solid var(--line); padding: 2px; background: color-mix(in srgb, var(--side) 60%, transparent); }
+.model-state { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); margin-right: 6px; white-space: nowrap; }
+.model-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9aa0a6; }
+.model-state.idle { color: #b7791f; }
+.model-state.idle::before { background: #f2a900; }
+.model-state.busy { color: #1e8e3e; font-weight: 600; }
+.model-state.busy::before { background: #34a853; animation: pulse 1s infinite; }
+.model-state.cloud::before { background: #d97757; }
+.model-state.auth, .model-state.key { color: var(--warn); }
+.menu-hint { margin: 6px 10px; }
+#record-lang { margin-left: auto; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 3px 8px; font-size: 13px; }
+
+/* Строка «Поиск по базе»: название, выключатель, раскрытие */
+.menu-split { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
+.menu-split .menu-row { flex: 1; min-width: 0; }
+.menu-switch { flex: none; display: flex; align-items: center; background: none; border: 0; padding: 12px 6px; }
+.menu-split .icon-button { color: var(--muted); }
+
+/* QR подключения (только у открытого устройства) */
+#space-qr { display: block; width: 240px; max-width: 100%; height: auto; margin: 4px auto; background: #fff; border-radius: 8px; }
+
+/* Меню пространств */
+#spaces-screen { position: fixed; inset: 0; z-index: 30; background: var(--bg); display: grid; place-content: center; padding: 20px; overflow: auto; }
+#spaces-screen .card { box-sizing: border-box; margin: 0; width: min(460px, calc(100vw - 40px)); display: flex; flex-direction: column; gap: 10px; }
+.space-row { display: flex; align-items: center; gap: 12px; padding: 10px; background: none; border: 1px solid var(--line); border-radius: 12px; text-align: left; }
+.space-row.active { border-color: var(--accent); }
+.space-row .model-text { flex: 1; }
+.space-row .place-icon { width: 36px; height: 36px; border-radius: 10px; background: color-mix(in srgb, currentColor 14%, transparent); }
+#unlock-form { display: flex; flex-direction: column; gap: 10px; }
+#workspace-name { cursor: pointer; }
+.vision-row .grow { flex: 1; }

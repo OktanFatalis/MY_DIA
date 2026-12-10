@@ -15,8 +15,9 @@ pub fn init(root: &Path) -> std::io::Result<()> {
 
 pub fn base_of(rel: &str) -> &str { rel.split('/').next().unwrap_or("") }
 
-/// База, к которой относится файл при поиске: notes, archive, chats или bases/<имя>.
+/// База, к которой относится файл при поиске: notes, calendar (события), archive, chats или bases/<имя>.
 pub fn scope_of(rel: &str) -> &str {
+    if rel.strip_prefix(crate::calendar::FOLDER).is_some_and(|rest| rest.starts_with('/')) { return "calendar"; }
     match rel.strip_prefix("bases/").and_then(|rest| rest.find('/')) {
         Some(end) => &rel[..6 + end],
         None => base_of(rel),
@@ -26,7 +27,7 @@ pub fn scope_of(rel: &str) -> &str {
 pub fn is_scope(s: &str) -> bool {
     match s.strip_prefix("bases/") {
         Some(name) => !name.is_empty() && !name.contains('/'),
-        None => ["notes", "archive", "chats"].contains(&s),
+        None => ["notes", "calendar", "archive", "chats"].contains(&s),
     }
 }
 
@@ -123,6 +124,8 @@ mod tests {
         assert!(resolve_writable(root, "notes").is_err());
         assert_eq!(scope_of("bases/Корея/a/b.md"), "bases/Корея");
         assert_eq!(scope_of("notes/a.md"), "notes");
+        assert_eq!(scope_of("notes/Календарь/2026-12/2026-12-10 Урок.md"), "calendar");
+        assert!(is_scope("calendar"));
         assert!(is_scope("bases/x") && !is_scope("bases") && !is_scope("bases/x/y") && !is_scope("secure"));
     }
 

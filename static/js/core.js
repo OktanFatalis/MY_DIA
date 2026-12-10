@@ -12,11 +12,11 @@ async function api(path, options = {}) {
   }
   const res = await fetch(path, opts);
   if (res.status === 401) {
-    if (!$('login-dialog').open) $('login-dialog').showModal();
+    if (!$('login-dialog').open) { await prepareLogin(); if (!$('login-dialog').open) { $('login-name').value ||= savedLogin(); $('login-dialog').showModal(); } }
     throw new Error('нужен вход');
   }
   // Данные заперли (кнопкой или по простою) — показываем экран пароля.
-  if (res.status === 423 && !$('lock-screen')) location.reload();
+  if (res.status === 423 && !$('lock-screen') && !window.recordingNow?.()) location.reload();
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const error = new Error(body.error || res.status + ' ' + res.statusText);
@@ -86,7 +86,7 @@ function showView(name) {
 async function loadStatus() {
   state.status = await api('/api/status');
   document.title = state.status.title;
-  $('workspace-name').textContent = state.status.title;
+  $('workspace-name').textContent = state.status.title + (state.status.space === 'Основное' ? '' : ' · ' + state.status.space);
 }
 
 function initTheme() {

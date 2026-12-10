@@ -16,7 +16,7 @@ pub async fn status(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     })).collect();
     let data = std::fs::canonicalize(&app.data).unwrap_or_else(|_| app.data.clone());
     Ok(Json(json!({
-        "title": cfg.title, "providers": providers, "default_provider": cfg.default_provider,
+        "title": cfg.title, "space": crate::spaces::current_name(), "providers": providers, "default_provider": cfg.default_provider,
         "vault": cfg.vault, "data_dir": data, "transcribe": crate::asr::available(&app),
         "peer_online": peer_online, "image_max_side": cfg.image_max_side, "max_images": cfg.max_images, "chat_max_files": cfg.chat_max_files, "chat_max_file_mb": cfg.chat_max_file_mb,
         "expand_chars": cfg.expand_chars, "expand_words": cfg.expand_words, "video_side": cfg.video_side, "video_kbps": cfg.video_kbps,

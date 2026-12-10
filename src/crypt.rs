@@ -18,6 +18,50 @@ pub fn cipher_dir(data: &Path) -> PathBuf { sibling(data, ".enc") }
 pub fn token_file(data: &Path) -> PathBuf { sibling(data, ".token") }
 pub fn encrypted(data: &Path) -> bool { cipher_dir(data).join("gocryptfs.conf").exists() }
 pub fn locked(data: &Path) -> bool { encrypted(data) && !mounted(data) }
+/// Метка рядом с папкой: ключ этого диска хранит система, и нода открывает его сама.
+pub fn auto_file(data: &Path) -> PathBuf { sibling(data, ".autokey") }
+/// Зашифровано так, что без набора пароля файлы недоступны (и синхронизация стоит).
+pub fn password_locked(data: &Path) -> bool { encrypted(data) && !auto_file(data).exists() }
+
+/// При запуске берёт ключ из программы config.toml → disk_key и открывает диск.
+pub async fn auto_mount(data: &Path) {
+    let command = config::load().disk_key;
+    if !locked(data) || password_locked(data) { return; }
+    let Some((name, args)) = command.split_first() else { return };
+    set_aside_stubs(data);
+    let got = Command::new(name).args(args).stderr(Stdio::inherit()).kill_on_drop(true).output();
+    let result = match tokio::time::timeout(Duration::from_secs(60), got).await {
+        Ok(Ok(out)) if out.status.success() => mount(data, String::from_utf8_lossy(&out.stdout).trim()).await.map_err(|e| e.1),
+        Ok(Ok(out)) => Err(format!("{name} завершилась с {}", out.status)),
+        Ok(Err(e)) => Err(format!("{name}: {e}")),
+        Err(_) => Err(format!("{name} не отвечает")),
+    };
+    if let Err(e) = result { eprintln!("не удалось открыть диск ключом системы: {e}"); }
+}
+
+/// В отключённой папке — только пустые заготовки ноды: ни одного файла заметок, сейфа или вложений.
+fn only_stubs(data: &Path) -> bool {
+    const STUBS: [&str; 4] = ["secrets.json", "index.db", "index.db-shm", "index.db-wal"];
+    fn walk(dir: &Path, root: bool) -> bool {
+        std::fs::read_dir(dir).is_ok_and(|list| list.into_iter().all(|e| e.is_ok_and(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => walk(&e.path(), false),
+            Ok(t) => t.is_file() && root && STUBS.iter().any(|s| e.file_name() == *s),
+            Err(_) => false,
+        })))
+    }
+    walk(data, true)
+}
+
+/// Такие заготовки не дают подключить диск. Не удаляем, а переносим рядом.
+fn set_aside_stubs(data: &Path) {
+    let occupied = std::fs::read_dir(data).is_ok_and(|mut list| list.next().is_some());
+    if !occupied || !only_stubs(data) { return; }
+    let aside = sibling(data, &format!(".stray-{}", stamp()));
+    match std::fs::rename(data, &aside) {
+        Ok(()) => eprintln!("в отключённой папке были пустые служебные файлы — перенесены в {}", aside.display()),
+        Err(e) => eprintln!("не удалось убрать служебные файлы из {}: {e}", data.display()),
+    }
+}
 
 fn unescape(s: &str) -> String { s.replace("\\040", " ").replace("\\011", "\t").replace("\\012", "\n").replace("\\134", "\\") }
 
@@ -74,6 +118,8 @@ async fn mount(data: &Path, password: &str) -> ApiResult<()> {
 
 async fn unmount(data: &Path) -> ApiResult<()> {
     for attempt in 0..5 {
+        // При остановке системы диск может отключиться раньше нас — это уже «заперто».
+        if !mounted(data) { return Ok(()); }
         // Последняя попытка «ленивая»: отключит папку, когда программы закроют файлы.
         let flag = if attempt < 4 { "-u" } else { "-uz" };
         let ok = Command::new("fusermount3").arg(flag).arg(data).status().await.is_ok_and(|s| s.success())
@@ -120,19 +166,25 @@ async fn exclusive(app: &App) -> ApiResult<tokio::sync::RwLockWriteGuard<'_, ()>
         .map_err(|_| conflict("идут другие запросы (например, отвечает модель) — повторите позже"))
 }
 
+/// Отключает папку, открытую ключом системы (список пространств), при выключении ноды.
+pub async fn close(data: &Path) {
+    if mounted(data) { if let Err(e) = unmount(data).await { eprintln!("не удалось закрыть {}: {}", data.display(), e.1); } }
+}
+
 pub async fn lock(app: &App) -> ApiResult<()> {
     let _all = exclusive(app).await?;
     if !encrypted(&app.data) || !mounted(&app.data) { return Ok(()); }
     app.close_db();
     let result = unmount(&app.data).await;
-    if result.is_err() { app.open_data()?; }
+    // Открываем заново, только если папка всё ещё подключена: иначе записали бы поверх неё открытым текстом.
+    if result.is_err() && mounted(&app.data) { app.open_data()?; }
     result
 }
 
 pub async fn status(State(app): State<Arc<App>>) -> Json<Value> {
     let full = std::path::absolute(&app.data).unwrap_or_else(|_| app.data.clone());
     let password = gate::enabled(&app);
-    Json(json!({ "available": available(), "encrypted": encrypted(&app.data), "password": password,
+    Json(json!({ "available": available(), "encrypted": password_locked(&app.data) || locked(&app.data), "disk": encrypted(&app.data), "password": password,
         "locked": locked(&app.data) || gate::closed(&app), "folder": full, "cipher": cipher_dir(&full),
         "cipher_name": "AES-256-GCM (содержимое), AES-256-EME (имена), ключ из пароля через scrypt; гибридный постквантовый TLS между нодами" }))
 }
@@ -147,7 +199,6 @@ pub async fn action(State(app): State<Arc<App>>, Json(r): Json<Request>) -> ApiR
         "lock" => lock(&app).await?,
         "unlock" if gate::closed(&app) => gate::unlock(&app, &r.password).await?,
         "gate_enable" => gate::enable(&app, &r.password).await?,
-        "gate_disable" => gate::disable(&app, &r.password).await?,
         "unlock" => {
             let _all = exclusive(&app).await?;
             if locked(&app.data) {
@@ -160,7 +211,6 @@ pub async fn action(State(app): State<Arc<App>>, Json(r): Json<Request>) -> ApiR
             }
         }
         "enable" => return Ok(Json(json!({ "recovery": enable(&app, &r.password).await? }))),
-        "disable" => disable(&app, &r.password).await?,
         _ => return Err(bad("неизвестное действие")),
     }
     app.reindex.notify_one();
@@ -207,27 +257,6 @@ async fn enable(app: &App, password: &str) -> ApiResult<String> {
     Ok(key)
 }
 
-/// Обратно в открытые файлы. Зашифрованная копия не удаляется, а переименовывается.
-async fn disable(app: &App, password: &str) -> ApiResult<()> {
-    let _all = exclusive(app).await?;
-    let data = app.data.clone();
-    if !encrypted(&data) { return Err(bad("шифрование не включено")); }
-    run(xray(), &["-dumpmasterkey".as_ref(), cipher_dir(&data).join("gocryptfs.conf").as_os_str()], password).await?;
-    if !mounted(&data) { mount(&data, password).await?; app.open_data()?; }
-    app.close_db();
-    let plain = sibling(&data, &format!(".plain-{}", stamp()));
-    let (from, to) = (data.clone(), plain.clone());
-    let copied = tokio::task::spawn_blocking(move || copy_verified(&from, &to)).await?;
-    if let Err(e) = copied { app.open_data()?; return Err(e.into()); }
-    if let Err(e) = unmount(&data).await { app.open_data()?; return Err(e); }
-    std::fs::remove_dir(&data)?;
-    std::fs::rename(&plain, &data)?;
-    std::fs::rename(cipher_dir(&data), sibling(&data, &format!(".enc.old-{}", stamp())))?;
-    let _ = std::fs::remove_file(token_file(&data));
-    app.open_data()?;
-    Ok(())
-}
-
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     write_atomic(path, text.as_bytes())?;
     #[cfg(unix)]
@@ -244,9 +273,25 @@ pub async fn auto_lock(app: Arc<App>) {
         tokio::time::sleep(Duration::from_secs(30)).await;
         let minutes = config::load().lock_idle_mins;
         if minutes > 0 && app.idle() > Duration::from_secs(minutes * 60) {
-            if encrypted(&app.data) && mounted(&app.data) {
+            if password_locked(&app.data) && mounted(&app.data) {
                 if let Err(e) = lock(&app).await { eprintln!("автозапирание: {}", e.1); }
             } else { gate::lock(&app); }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_empty_stubs_are_moved_aside() {
+        let dir = std::env::temp_dir().join(format!("mydia-stubs-{}", crate::util::random_hex(6)));
+        std::fs::create_dir_all(dir.join("vault/notes")).unwrap();
+        std::fs::write(dir.join("index.db"), "").unwrap();
+        assert!(only_stubs(&dir));
+        std::fs::write(dir.join("vault/notes/a.md"), "запись").unwrap();
+        assert!(!only_stubs(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

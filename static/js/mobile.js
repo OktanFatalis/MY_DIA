@@ -19,6 +19,7 @@ async function leaveToList() {
 /** Один шаг «назад»: сначала закрывается то, что поверх. false — мы уже в начале. */
 function goBack() {
   if ($('lightbox')) { closeLightbox(); return true; }
+  if ($('terminal-view') && !document.querySelector('dialog[open]')) { closeTerminal(); return true; }
   if (document.body.classList.contains('msg-picking')) { stopPick(); return true; }
   const dialog = [...document.querySelectorAll('dialog[open]')].pop();
   if (dialog) { if (dialog.id === 'login-dialog') return false; dialog.close(); return true; }

@@ -15,6 +15,7 @@ pub struct Config {
     pub chunk_chars: usize,
     pub search_results: usize,
     pub context_chunks: usize,
+    pub calendar_past_days: i64, pub calendar_ahead_days: i64,
     pub default_provider: String,
     pub history_messages: usize,
     pub tool_rounds: usize,
@@ -32,6 +33,7 @@ pub struct Config {
     pub providers: Vec<Provider>,
     pub services: Vec<Service>,
     pub gocryptfs: String,
+    pub disk_key: Vec<String>,
     pub lock_idle_mins: u64,
     pub sync_interval_mins: u64,
     pub sync_port: u16,
@@ -107,11 +109,11 @@ impl Default for Config {
         Config {
             port: 8090, bind: "127.0.0.1".into(), require_token_local: false, title: "MY_DIA".into(),
             data_dir: "data".into(), index_interval_secs: 10, chunk_chars: 1200, search_results: 20,
-            context_chunks: 6, default_provider: "laptop".into(), history_messages: 20, tool_rounds: 6,
+            context_chunks: 6, calendar_past_days: 30, calendar_ahead_days: 90, default_provider: "laptop".into(), history_messages: 20, tool_rounds: 6,
             max_tokens: 16000, llm_timeout_secs: 600, effort: "medium".into(), system_prompt: String::new(),
             summary_prompt: "Сделай конспект диалога в Markdown.".into(), max_upload_mb: 512, backups_keep: 5,
             embeddings: Default::default(), transcribe: Default::default(), vault: Default::default(), map: Default::default(),
-            providers: Vec::new(), services: Vec::new(), gocryptfs: "gocryptfs".into(), lock_idle_mins: 60,
+            providers: Vec::new(), services: Vec::new(), gocryptfs: "gocryptfs".into(), disk_key: Vec::new(), lock_idle_mins: 60,
             sync_interval_mins: 0, sync_port: 8095, sync_public_urls: Vec::new(), sync_realtime_secs: 60, mesh: Default::default(), claude_bin: "claude".into(), enrich_prompt: String::new(), history_images: 4, image_max_side: 1600, max_images: 4, chat_max_files: 10, chat_max_file_mb: 200, expand_chars: 280, expand_words: 40, video_side: 720, video_kbps: 1200, file_chars: 40_000, local_models: Vec::new(),
         }
     }
@@ -226,6 +228,7 @@ pub struct Settings {
     pub speech_off: bool,
     /// Выбранная модель распознавания из [[local_models]]; нет — как в [transcribe].
     pub speech_model: Option<String>,
+    pub speech_remote: String, // «нода/модель» другого устройства; пусто — распознаём здесь
     /// База → модель эмбеддингов другой ноды ("peer:имя"). Нет записи — своя.
     pub base_engines: BTreeMap<String, String>,
     /// Режим синхронизации, выбранный в интерфейсе.

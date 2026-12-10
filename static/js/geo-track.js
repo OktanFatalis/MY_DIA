@@ -109,20 +109,4 @@ async function pickTrack() {
 
 async function toggleTrack() { return tracker.active ? trackStop() : trackStart(); }
 
-async function mapCardSettings() {
-  const body = el('div', { id: 'map-settings' });
-  const draw = () => {
-    const tracks = savedTracks();
-    body.replaceChildren(
-      el('div', { class: 'hint' }, 'Точки пишутся в файл GeoJSON в «' + (mapSettings?.tracks_folder || 'notes/Маршруты') + '». На телефоне запись идёт и при выключенном экране.'),
-      el('div', { class: 'row' }, textButton(tracker.active ? 'stop' : 'pin', tracker.active ? 'Остановить запись' : 'Начать запись маршрута', async () => { await toggleTrack(); draw(); }, { id: 'track-toggle', class: tracker.active ? 'btn danger' : 'btn-primary' })),
-      tracks.length ? el('div', { class: 'track-list' }, tracks.slice(0, 8).map((e) => el('button', { type: 'button', class: 'btn track-item', onclick: safe(() => openMapSheet({ track: e.path })) }, icon('route'), nameOf(e.path).replace(/\.geojson$/i, '')))) : el('div', { class: 'hint' }, 'Записанных маршрутов пока нет.'));
-  };
-  await mapConfig();
-  await trackRefresh().catch(() => {});
-  draw();
-  document.addEventListener('track-changed', () => body.isConnected && draw());
-  return section('map-card', 'pin', 'Карта и маршруты', body);
-}
-
 async function initTracker() { await trackRefresh().catch(() => {}); }

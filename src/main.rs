@@ -7,11 +7,13 @@ mod auto_sync;
 mod backup;
 mod bases;
 mod calendar;
+mod calendar_tools;
 mod chat;
 mod chats;
 mod config;
 mod context;
 mod crypt;
+mod devices;
 mod docs;
 mod embed;
 mod enrich;
@@ -30,11 +32,14 @@ mod models;
 mod pair;
 mod peer;
 mod plugins;
+mod qr;
 mod relay;
+mod remote_speech;
 mod search;
 mod secure;
 mod services;
 mod settings_api;
+mod spaces;
 mod speech;
 mod stream;
 mod swarm;
@@ -52,6 +57,7 @@ mod tls;
 mod tools;
 mod tunnel;
 mod geo;
+mod harness;
 mod transcripts;
 mod util;
 mod vault;
@@ -85,17 +91,14 @@ pub struct App {
     pub pin: tls::Pin,
     /// Карта роя, пути и обратные каналы.
     pub mesh: mesh::State,
-    /// Перемерить пути до нод, не дожидаясь срока.
-    pub mesh_kick: AtomicBool,
-    /// Вход по паролю закрыт.
-    pub gate: AtomicBool,
-    /// Идущая запись маршрута.
+    pub mesh_kick: AtomicBool, // перемерить пути, не дожидаясь срока
+    pub gate: AtomicBool, // вход по паролю закрыт
+    // Идущая запись маршрута.
     pub track: Mutex<geo::Track>,
-    /// Открытый в сеть порт синхронизации.
+    // Открытый в сеть порт синхронизации.
     pub share: tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
     active: Mutex<Instant>,
 }
-
 impl App {
     pub fn vault(&self) -> PathBuf { self.data.join("vault") }
     pub fn db(&self) -> MutexGuard<'_, rusqlite::Connection> { self.db.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -108,28 +111,34 @@ impl App {
     }
     pub fn touch(&self) { *self.active.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); }
     pub fn idle(&self) -> Duration { self.active.lock().unwrap_or_else(|e| e.into_inner()).elapsed() }
-    /// None, если данные заперты.
+    /// Для интерфейса: None, пока не введён пароль входа или заперт зашифрованный диск.
     pub async fn open_session(&self) -> Option<tokio::sync::RwLockReadGuard<'_, ()>> {
+        let guard = self.data_session().await?;
+        (!gate::closed(self)).then_some(guard)
+    }
+    /// Для роя и фоновой работы: устройства доверяют друг другу по ключу роя и без пароля входа.
+    /// None — только когда файлы физически недоступны (зашифрованный диск заперт).
+    pub async fn data_session(&self) -> Option<tokio::sync::RwLockReadGuard<'_, ()>> {
         let guard = self.session.read().await;
-        (!crypt::locked(&self.data) && !gate::closed(self)).then_some(guard)
+        (!crypt::locked(&self.data)).then_some(guard)
     }
     /// Закрывает файл индекса, чтобы папку можно было отключить.
     pub fn close_db(&self) {
         if let Ok(empty) = index::open(std::path::Path::new(":memory:")) { *self.db() = empty; }
     }
     pub fn open_data(&self) -> util::ApiResult<()> {
+        if crypt::locked(&self.data) { return Err(util::bad("зашифрованный диск не подключён")); }
         vault::init(&self.vault())?;
         std::fs::create_dir_all(self.data.join("secure/blobs"))?;
         config::ensure_token(&self.data)?;
         mesh::restore(self);
         self.mesh_kick.store(true, std::sync::atomic::Ordering::Relaxed);
         // Вход по паролю закрывается при каждом открытии данных (запуск, повторное открытие).
-        if !crypt::encrypted(&self.data) { gate::reset(self); }
+        if !crypt::password_locked(&self.data) { gate::reset(self); }
         *self.db() = index::open(&self.data.join("index.db"))?;
         Ok(())
     }
 }
-
 async fn shutdown() {
     #[cfg(unix)]
     {
@@ -141,10 +150,11 @@ async fn shutdown() {
     }
     let _ = tokio::signal::ctrl_c().await;
 }
-
 fn router(app: Arc<App>, max_upload: usize) -> Router {
     Router::new()
         .route("/api/login", post(auth::login))
+        .route("/api/login-info", get(auth::login_info))
+        .route("/api/spaces", get(spaces::list).post(spaces::action))
         .route("/api/status", get(settings_api::status))
         .route("/api/settings", post(settings_api::save))
         .route("/api/token", get(settings_api::token))
@@ -169,7 +179,8 @@ fn router(app: Arc<App>, max_upload: usize) -> Router {
         .route("/api/enrich/note", get(enrich::get).delete(enrich::remove))
         .route("/api/index", get(index_api::status).post(index_api::action))
         .merge(calendar::routes())
-        .merge(plugins::routes())
+        .merge(plugins::routes()).merge(harness::routes())
+        .merge(qr::routes())
         .route("/api/pair", get(pair::status))
         .route("/api/swarm", get(swarm_api::status).post(swarm_api::action))
         .route("/api/pair/qr", get(pair::qr))
@@ -188,7 +199,11 @@ fn router(app: Arc<App>, max_upload: usize) -> Router {
         .route("/api/import/file", put(import::file))
         .route("/api/import/zip", put(import::archive))
         .route("/api/lock", get(crypt::status).post(crypt::action))
+        .route("/api/devices", get(devices::list))
+        .route("/api/devices/power", post(remote_speech::power))
+        .route("/api/speech/remote", post(remote_speech::choose))
         .route("/api/services", get(services::list).post(services::control))
+        .route("/api/devices/manage", post(local_models::manage::order))
         .route("/api/sync", post(sync::start))
         .route("/api/sync/status", get(sync_state::status))
         .route("/api/logs", get(log::get))
@@ -213,17 +228,18 @@ fn router(app: Arc<App>, max_upload: usize) -> Router {
         .layer(middleware::from_fn_with_state(app.clone(), auth::guard))
         .with_state(app)
 }
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = config::load();
-    // Переменные окружения нужны для Docker.
-    let data = PathBuf::from(std::env::var("MYDIA_DATA").unwrap_or(cfg.data_dir.clone()));
+    let main_data = PathBuf::from(std::env::var("MYDIA_DATA").unwrap_or(cfg.data_dir.clone()));
+    let others = spaces::folder_for(&main_data);
+    crypt::auto_mount(&others).await;
+    let data = spaces::start(main_data);
     let bind: IpAddr = std::env::var("MYDIA_BIND").unwrap_or(cfg.bind.clone()).parse()?;
     let pin = tls::Pin::default();
     let app = Arc::new(App {
         db: Mutex::new(index::open(std::path::Path::new(":memory:"))?),
-        // Без перенаправлений: API-ключ не должен уйти на чужой адрес. Подключения только по TLS 1.3, ноды — по отпечатку.
+        // Без перенаправлений (ключ API не уйдёт на чужой адрес); TLS 1.3, ноды — по отпечатку. Переменные окружения — для Docker.
         http: reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).use_preconfigured_tls(tls::client_config(&pin)).https_only(false).build()?,
         embed_error: Mutex::new(None),
         peer_error: Mutex::new(None),
@@ -247,25 +263,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         active: Mutex::new(Instant::now()),
         data: data.clone(),
     });
+    crypt::auto_mount(&data).await;
     if crypt::locked(&data) {
         println!("Данные зашифрованы и заперты: введите пароль в браузере.");
     } else {
         app.open_data().map_err(|e| e.1)?;
+        spaces::resume(&app);
     }
     tokio::spawn(index::background(app.clone()));
     tokio::spawn(crypt::auto_lock(app.clone()));
     tokio::spawn(auto_sync::background(app.clone()));
     tokio::spawn(mesh_net::background(app.clone()));
     tokio::spawn(mesh_net::beacon(app.clone()));
-    // Нода в рое: открываем порт роя. Сервер без интерфейса может войти в рой по переменным окружения.
+    // Порт роя; сервер без интерфейса входит в рой по переменным окружения.
     if !crypt::locked(&data) {
-        swarm_api::from_env(&app).await;
+        // Пароль роя из окружения (Docker) относится только к основному пространству.
+        if spaces::in_main() { swarm_api::from_env(&app).await; }
         if swarm::load(&app).is_some() { if let Err(e) = pair::listen(&app).await { crate::log!("swarm", "{}", e.1); } }
     }
     let router = router(app.clone(), cfg.max_upload_mb.max(1) * 1024 * 1024);
     let listener = tokio::net::TcpListener::bind((bind, cfg.port)).await
         .map_err(|e| format!("не удалось открыть порт {}: {e} — поменяйте port в config.toml", cfg.port))?;
-    // Именно localhost: по IP-адресу браузер не даёт пользоваться YubiKey.
     println!("MY_DIA: http://localhost:{}/", cfg.port);
     println!("Данные: {}", data.display());
     if !bind.is_loopback() {
@@ -275,9 +293,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         r = axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()) => r?,
         _ = shutdown() => {}
     }
-    // Программа распознавания держит файлы открытыми — завершаем её первой.
-    app.asr.lock().await.take();
-    // Выключая ноду, не оставляем расшифрованную папку открытой.
+    app.asr.lock().await.take(); // сначала распознавание (держит файлы), затем расшифрованные папки
     if let Err(e) = crypt::lock(&app).await { eprintln!("не удалось запереть данные: {}", e.1); }
+    crypt::close(&others).await;
     Ok(())
 }

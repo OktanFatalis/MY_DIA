@@ -97,38 +97,6 @@ async function syncStateCard() {
   return section('sync-state-card', 'sync', 'Состояние синхронизации', body, planBox);
 }
 
-const speechAction = (action) => api('/api/speech', { json: { action } });
-
-function speechBody(s, redraw) {
-  const usual = 'обычно ~' + Math.max(1, Math.round(s.expected)) + ' с';
-  const button = (name, label, action, cls = 'btn') => textButton(name, label, async () => redraw(await speechAction(action)), { class: cls, id: 'speech-' + action });
-  const load = s.controllable && s.mode !== 'command' ? button('play', 'Загрузить модель', 'load', 'btn-primary') : null;
-  const off = s.controllable ? button('power', 'Выключить', 'unload') : null;
-  if (s.state === 'loading') return [statusLine('busy', 'sync', 'Загружается… ' + Math.floor(s.seconds) + ' с', usual), bar(Math.min(0.95, s.seconds / s.expected))];
-  if (s.state === 'ready') return [statusLine('ok', 'check', 'Модель загружена', [s.model, 'загрузка занимает ' + usual].filter(Boolean).join(' · ')), bar(1), el('div', { class: 'row' }, off)];
-  if (s.state === 'error') return [statusLine('warn', 'warning', 'Не удалось загрузить', s.error), el('div', { class: 'row' }, load)];
-  if (s.mode === 'command') return [statusLine('idle', 'mic', s.disabled ? 'Выключено' : 'Запускается на каждую запись', 'Между записями ничего не работает'),
-    el('div', { class: 'row' }, s.disabled ? button('play', 'Включить', 'load', 'btn-primary') : off)];
-  const idle = s.mode === 'daemon' && !s.disabled;
-  return [statusLine('idle', 'power', idle ? 'Не загружена' : 'Выключена', idle ? 'Загрузится при первой записи, ' + usual : 'Не нагружает устройство · ' + usual),
-    bar(0), el('div', { class: 'row' }, load, idle ? off : null)];
-}
-
-async function speechCard() {
-  let s = await api('/api/speech');
-  if (s.mode === 'none') return null;
-  const body = el('div', { id: 'speech-body' });
-  let seen = '';
-  const draw = (next) => {
-    s = next;
-    const key = JSON.stringify([s.state, s.disabled, s.error, Math.floor(s.seconds || 0), s.expected]);
-    if (key !== seen) { seen = key; body.replaceChildren(...speechBody(s, draw)); }
-  };
-  draw(s);
-  live(body, async () => { draw(await api('/api/speech')); return s.state === 'loading' ? 500 : 3000; });
-  return section('speech-card', 'mic', 'Распознавание речи', body);
-}
-
 /** Кто считает векторы базы: эта нода или другая (например, ноутбук для телефона). */
 function engineSwitch(base, paired) {
   if (!paired && base.engine !== 'peer') return null;
